@@ -116,7 +116,7 @@ struct ProjectView: View {
                 .accessibilityIdentifier("keepEditing")
             Button("Discard Changes", role: .destructive) {
                 draft = project
-                dismiss()
+                leave()
             }
             .accessibilityIdentifier("discardEdits")
         } message: {
@@ -333,6 +333,25 @@ struct ProjectView: View {
         } else if needsName {
             requestName(then: .library)
         } else {
+            leave()
+        }
+    }
+
+    /// A collage the user opened, never named and never added photos to is not kept:
+    /// leaving it removes it rather than adding a blank "Untitled collage" to the library.
+    /// Named or nonempty collages, and any collage with an import in flight, are kept.
+    private func leave() {
+        guard project.photos.isEmpty, project.name == ProjectStore.defaultProjectName, !importing else {
+            dismiss()
+            return
+        }
+        saving = true
+        let projectID = project.id
+        Task {
+            // A failed delete only leaves the empty project in the library; it is harmless.
+            try? await store.deleteProject(projectID)
+            saving = false
+            onImport()
             dismiss()
         }
     }

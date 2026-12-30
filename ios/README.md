@@ -27,7 +27,8 @@ Save atomically persists edits and stays in the workspace; confirmed Discard rev
 draft without changing the saved project. Untitled nonempty collages show Save even when
 only their imported photos have changed. Saving, exporting or returning to the library
 from that clean untitled state asks for a name; Cancel stays in the workspace. Naming and
-edits use the same atomic save. Empty drafts can remain untitled. The library keeps project
+edits use the same atomic save. Leaving an unnamed collage that has no photos deletes it instead of adding a blank
+project to the library; a named empty collage is kept. The library keeps project
 actions and recovery messages without promotional information blocks; About retains the
 privacy and working-name information. Selecting a different layout resets assignments
 and transforms; swapping keeps transforms

@@ -1071,12 +1071,19 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(libraryHeading(in: app).waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Private by design"].exists)
         attachScreenshot(of: app, named: "feedback-library")
+        let savedProjects = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "savedProject-"))
+        let projectCount = savedProjects.count
         XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
         app.buttons["New Collage"].tap()
         XCTAssertTrue(workspaceIsVisible(in: app))
         app.buttons["closeProject"].tap()
         XCTAssertTrue(libraryHeading(in: app).waitForExistence(timeout: 10))
-        XCTAssertFalse(app.alerts["Name your collage"].exists, "Empty drafts can remain untitled.")
+        XCTAssertFalse(app.alerts["Name your collage"].exists, "An empty collage needs no name.")
+        // Fails if the library refresh ever shows an extra project.
+        let added = expectation(for: NSPredicate { _, _ in savedProjects.count > projectCount }, evaluatedWith: savedProjects)
+        added.isInverted = true
+        wait(for: [added], timeout: 4)
+        XCTAssertEqual(savedProjects.count, projectCount, "Leaving an unnamed empty collage must not add it to the library.")
         XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
         app.buttons["New Collage"].tap()
         XCTAssertTrue(workspaceIsVisible(in: app))
