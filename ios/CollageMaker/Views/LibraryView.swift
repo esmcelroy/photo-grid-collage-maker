@@ -50,17 +50,10 @@ struct LibraryView: View {
 
                     if library?.projects.isEmpty != false { illustration }
 
-                    VStack(spacing: 12) {
-                        Text(library?.projects.isEmpty == false ? "Your collages" : "Your collages will live here")
-                            .font(.title.weight(.semibold))
-                            .multilineTextAlignment(.center)
-                            .accessibilityAddTraits(.isHeader)
-
-                        Text("A space to bring your photos together, one layout at a time.")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.center)
-                    }
+                    Text(library?.projects.isEmpty == false ? "Your collages" : "Your collages will live here")
+                        .font(.title.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isHeader)
 
                     if let errorMessage {
                         Text(errorMessage)
@@ -156,31 +149,6 @@ struct LibraryView: View {
                         ProgressView("Loading projects")
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("Private by design", systemImage: "lock.shield")
-                            .font(.headline)
-                            .foregroundStyle(Color.accentColor)
-
-                        Text("Designed for on-device editing, without an account or photo uploads.")
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 20))
-
-                    VStack(spacing: 8) {
-                        Text("Make room for your photos.")
-                            .font(.subheadline.weight(.medium))
-                        Text("Import photos, arrange your collage, and share an image. Back up projects to keep editable copies.")
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                        Text("Collager is a working name.")
-                            .font(.caption)
-                            .foregroundStyle(.primary)
-                            .padding(.top, 8)
-                    }
-                    .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: 480)
                 .padding(.horizontal, 24)

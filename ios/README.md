@@ -15,14 +15,21 @@ count-aware collage preview. Imports save automatically and survive app relaunch
 The project opens directly in a live-preview workspace with count-aware visual layout
 selection, horizontal/vertical crop position, 90-degree rotation, 50–300% zoom, reset
 and swapping. Photos, Layout and Style share one scrolling controls area beneath a
-pinned compact preview. Style edits photo spacing, corner radius, transparent or preset
+pinned preview with an enlarge/compact control. Layout choices show the collage's actual
+photos using bounded 128-pixel thumbnails and the same layout-selection rules as the editor.
+Style edits photo spacing, corner radius, transparent or preset
 backgrounds, and custom sRGB color with opacity, without another editing sheet.
 Standard spacing/radius ranges
 match the web editor (0–40 and 0–32, step 2); valid saved values above these ranges
 remain available without being clamped on opening. Named preset choices, native
 selection checkmarks and a written background status supplement color cues.
 Save atomically persists edits and stays in the workspace; confirmed Discard reverts the
-draft without changing the saved project. Selecting a different layout resets assignments
+draft without changing the saved project. Untitled nonempty collages show Save even when
+only their imported photos have changed. Saving, exporting or returning to the library
+from that clean untitled state asks for a name; Cancel stays in the workspace. Naming and
+edits use the same atomic save. Empty drafts can remain untitled. The library keeps project
+actions and recovery messages without promotional information blocks; About retains the
+privacy and working-name information. Selecting a different layout resets assignments
 and transforms; swapping keeps transforms
 with the slots, matching the web editor. Editing is disabled during photo import.
 Library project actions include rename, independent duplication, confirmed deletion,
@@ -81,20 +88,51 @@ render-plus-verification times in that run were 9.33/8.53 seconds. These measure
 are not exporter-only memory, physical-device footprint, real-photo encoding benchmarks,
 or an iPhone 12 reliability guarantee.
 
-## Personal-device installation readiness
+## Personal-device installation
 
-The connected iPhone 12 is paired and has Developer Mode enabled. An unsigned ARM64
-device build succeeds. Xcode has a free Personal Team configured, but this Mac has no
-valid development signing identity or installed provisioning profile. A local signed
-build without provisioning updates fails because no iOS App Development profile exists
-for `ca.esmcelroy.CollageMaker`.
+The preceding build was signed, installed and launched on the paired iPhone 12 after
+the owner refreshed Xcode sign-in and unlocked the phone. An explicit physical-device
+destination allowed Xcode to register the phone and generate development provisioning.
+Signature verification passed and a later process query confirmed the app still running.
+The embedded profile expires December 30, 2027. Team selection remains a local build
+override, not a repository setting. No App Store/TestFlight upload or membership purchase
+was performed. The owner subsequently reported successful 9- and 12-photo collages;
+this is user-reported coverage, not an automated physical-device export or memory test.
+The naming/preview refinements above have not yet been installed on the phone.
 
-Sideloading therefore still needs development signing assets and a signed build/install.
-Creating those assets changes the Apple account and requires approval; no certificate,
-profile, App Store/TestFlight upload, or device install was performed. No paid membership
-is required to try Personal Team signing. Team selection can be passed as a local build
-override rather than committing account-specific signing settings. Physical-device,
-iOS 18 runtime and device-memory verification remain outstanding.
+## Naming and preview verification
+
+`feedback-native-suite.xcresult` ran the full native scheme on iPhone 17 Pro /
+iOS 26.3.1 Simulator: 72 logical tests passed, one failed, none skipped. All 64 core
+tests and eight UI journeys passed, including naming/cancel/export/relaunch, actual-photo
+layout previews, compact/enlarged normal and largest-text states, pinned scrolling,
+project management, saved-edit export and sixteen-photo PNG/JPEG sharing. The failing
+audited journey still assumed it could leave an untitled collage without naming it.
+Its scaling helper now saves a name before returning to the library; audit predicates
+and scaling assertions are unchanged. The entire suite was not rerun after this test-only fix.
+
+The corrected selected journey in `feedback-audit-final.xcresult` passes all four
+layout-label growth checks and then fails the strict contrast audit on
+"Slot adjustments stay with the slot when photos are swapped." Its reported frame
+is `(16,111.34,293.33,33.67)`, outside the controls viewport `(0,352,402,364)`.
+The inspected failure screenshot does not render that sentence at the reported location.
+This resembles the previously investigated clipped-node reports, but this different
+node is not implicitly accepted under the owner's Photo-heading decision. No exception
+was added, no all-green accessibility result is claimed, and the separate Export Dynamic
+Type finding remains open. Logs and inspected synthetic captures share those result-bundle
+names under `.amp/in/` and `.amp/in/artifacts/`. The 105-layout drift and native whitespace
+checks pass. These refinements remain local and uncommitted, pending review of the finding
+and permission to push/install; existing iPhone projects have not been touched.
+
+## Optional automatic positioning
+
+Apple Vision provides on-device face rectangles and attention/objectness saliency;
+Apple's [saliency cropping example](https://developer.apple.com/documentation/vision/cropping-images-using-saliency)
+explicitly covers keeping interesting regions inside a crop. These can supply focal
+points for an optional Smart Position control without sending photos to a server.
+They do not generate collage layouts. A follow-up should default off, preserve originals,
+leave manual adjustments in control, and discard stale analysis after project/layout changes.
+No Vision analysis or automatic repositioning is implemented in this refinement.
 
 ## Models and geometry contracts
 

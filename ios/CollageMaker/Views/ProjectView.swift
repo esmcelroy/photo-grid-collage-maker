@@ -26,6 +26,12 @@ struct ProjectView: View {
     @State private var saveError: String?
     @State private var confirmingDiscard = false
     @State private var confirmingLeave = false
+    @State private var previewExpanded = false
+    @State private var naming = false
+    @State private var nameDraft = ""
+    @State private var afterNaming = SaveDestination.stay
+
+    private enum SaveDestination { case stay, library, export }
 
     init(project: CollageProject, store: ProjectStore, catalog: LayoutCatalog, onImport: @escaping () -> Void) {
         self.project = project
@@ -36,6 +42,9 @@ struct ProjectView: View {
     }
 
     private var isDirty: Bool { draft != project }
+    private var needsName: Bool {
+        project.name == ProjectStore.defaultProjectName && !draft.photos.isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,7 +66,7 @@ struct ProjectView: View {
                 photosSection: { photosSection }
             )
             .accessibilityIdentifier("workspaceControls")
-            if isDirty { saveBar }
+            if isDirty || needsName { saveBar }
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(project.name)
@@ -121,15 +130,36 @@ struct ProjectView: View {
         } message: {
             Text(saveError ?? "")
         }
+        .alert("Name your collage", isPresented: $naming) {
+            TextField("Collage name", text: $nameDraft)
+                .accessibilityIdentifier("collageName")
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { save(named: nameDraft, then: afterNaming) }
+                .disabled(nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).count > ProjectStore.maximumNameLength)
+                .accessibilityIdentifier("saveCollageName")
+        }
     }
 
     private var previewPane: some View {
         VStack(spacing: 6) {
-            Text("\(draft.photos.count) of \(CollageProject.maximumPhotos) photos")
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("projectPhotoCount")
+            HStack {
+                Text("\(draft.photos.count) of \(CollageProject.maximumPhotos) photos")
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("projectPhotoCount")
+                Button {
+                    previewExpanded.toggle()
+                } label: {
+                    Image(systemName: previewExpanded
+                        ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel(previewExpanded ? "Compact preview" : "Enlarge preview")
+                .accessibilityIdentifier("resizePreview")
+                .disabled(draft.photos.isEmpty || loadingOriginals || readError != nil)
+            }
 
             preview
         }
@@ -156,7 +186,8 @@ struct ProjectView: View {
                 compositionSize: layout.compositionSize,
                 maximumPixelSize: 1200
             ))
-            .frame(maxWidth: pinnedPreviewWidth, maxHeight: 168)
+            .frame(maxWidth: previewExpanded ? 600 : pinnedPreviewWidth,
+                   maxHeight: previewExpanded ? 320 : 168)
             .frame(maxWidth: .infinity)
         } else if draft.photos.isEmpty {
             VStack(spacing: 8) {
@@ -229,20 +260,26 @@ struct ProjectView: View {
 
     private var saveBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(saving ? "Saving…" : "Unsaved changes")
+            Text(saving ? "Saving…" : (isDirty ? "Unsaved changes" : "Name this collage"))
                 .font(.subheadline)
                 .accessibilityIdentifier("draftStatus")
             HStack(spacing: 12) {
-                Button("Discard") {
-                    confirmingDiscard = true
+                if isDirty {
+                    Button("Discard") {
+                        confirmingDiscard = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(saving)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(saving)
-                .frame(maxWidth: .infinity, minHeight: 44)
 
                 Button {
-                    save()
+                    if needsName {
+                        requestName(then: .stay)
+                    } else {
+                        save()
+                    }
                 } label: {
                     if saving {
                         ProgressView()
@@ -293,6 +330,8 @@ struct ProjectView: View {
         guard !saving else { return }
         if isDirty {
             confirmingLeave = true
+        } else if needsName {
+            requestName(then: .library)
         } else {
             dismiss()
         }
@@ -300,7 +339,16 @@ struct ProjectView: View {
 
     private func requestExport() {
         guard canExport else { return }
-        exporting = true
+        if needsName {
+            requestName(then: .export)
+        } else {
+            exporting = true
+        }
+    }
+
+    private func requestName(then destination: SaveDestination) {
+        afterNaming = destination
+        naming = true
     }
 
     private func discardDraft() {
@@ -308,11 +356,12 @@ struct ProjectView: View {
         statusMessage = nil
     }
 
-    private func save() {
-        guard !saving, isDirty else { return }
+    private func save(named name: String? = nil, then destination: SaveDestination = .stay) {
+        guard !saving, isDirty || needsName else { return }
         saving = true
         saveError = nil
-        let snapshot = draft
+        var snapshot = draft
+        if let name { snapshot.name = name }
         let projectID = project.id
         Task {
             do {
@@ -325,6 +374,11 @@ struct ProjectView: View {
                 draft = saved
                 statusMessage = "Saved on this device."
                 onImport()
+                switch destination {
+                case .stay: break
+                case .library: dismiss()
+                case .export: exporting = true
+                }
             } catch {
                 saveError = "Your draft is still here. Tap Save to retry, or Discard to revert."
             }
@@ -369,10 +423,10 @@ struct ProjectView: View {
                     // The preview shows the missing-photo recovery state.
                 }
             }
-            guard !Task.isCancelled, snapshot == project else { return }
+            guard !Task.isCancelled, snapshot.id == project.id, snapshot.photos == project.photos else { return }
             originalURLs = urls
         } catch {
-            guard !Task.isCancelled, snapshot == project else { return }
+            guard !Task.isCancelled, snapshot.id == project.id, snapshot.photos == project.photos else { return }
             readError = "The original photos could not be loaded. Please try again."
         }
         loadingOriginals = false

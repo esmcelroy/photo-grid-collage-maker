@@ -34,10 +34,12 @@ enum CollagePreviewError: Error, Equatable {
 /// states are visible and do not keep imagery from an earlier request.
 struct CollagePreview: View {
     private let request: CollagePreviewRequest
+    private let showsStatusText: Bool
     @State private var model = CollagePreviewModel()
 
-    init(_ request: CollagePreviewRequest) {
+    init(_ request: CollagePreviewRequest, showsStatusText: Bool = true) {
         self.request = request
+        self.showsStatusText = showsStatusText
     }
 
     var body: some View {
@@ -130,16 +132,18 @@ struct CollagePreview: View {
     }
 
     private func status(_ title: String, systemImage: String) -> some View {
-        VStack(spacing: 16) {
+        VStack(spacing: showsStatusText ? 16 : 0) {
             Image(systemName: systemImage)
-                .font(.largeTitle)
+                .font(showsStatusText ? .largeTitle : .body)
                 .accessibilityHidden(true)
-            Text(title)
-                .font(.headline)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if showsStatusText {
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(24)
+        .padding(showsStatusText ? 24 : 0)
         .accessibilityIdentifier("collagePreviewStatus")
     }
 

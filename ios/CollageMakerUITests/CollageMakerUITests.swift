@@ -294,7 +294,7 @@ final class CollageMakerUITests: XCTestCase {
         scrollWorkspace(toTopIn: app)
         XCTAssertEqual(preview.label, "Collage preview, 2 photos")
         attachScreenshot(of: app, named: "editor-style-custom-preview")
-        app.buttons["saveEdits"].tap()
+        saveWorkspace(in: app)
         let styleSaved = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["saveEdits"])
         wait(for: [styleSaved], timeout: 10)
         XCTAssertTrue(workspaceIsVisible(in: app))
@@ -351,7 +351,7 @@ final class CollageMakerUITests: XCTestCase {
         scrollWorkspace(toTopIn: app)
         XCTAssertEqual(preview.label, "Collage preview, 2 photos")
         attachScreenshot(of: app, named: "editor-style-transparent-preview")
-        app.buttons["saveEdits"].tap()
+        saveWorkspace(in: app)
         let transparentSaved = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["saveEdits"])
         wait(for: [transparentSaved], timeout: 10)
         app.buttons["closeProject"].tap()
@@ -568,7 +568,7 @@ final class CollageMakerUITests: XCTestCase {
         selectBackground("Lavender", in: app)
         XCTAssertEqual(app.staticTexts["backgroundStatus"].label, "Background: Lavender")
         XCTAssertFalse(app.buttons["exportCollage"].isEnabled)
-        app.buttons["saveEdits"].tap()
+        saveWorkspace(in: app)
         XCTAssertTrue(app.buttons["saveEdits"].waitForNonExistence(timeout: 10))
         XCTAssertTrue(workspaceIsVisible(in: app))
         XCTAssertTrue(app.buttons["exportCollage"].isEnabled)
@@ -673,6 +673,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(revealInWorkspace(grid, in: app))
         XCTAssertTrue(grid.isSelected)
         attachScreenshot(of: app, named: "sixteen-workspace")
+        saveWorkspace(in: app)
         app.buttons["closeProject"].tap()
         let saved = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "savedProject-", "16 of 16 photos"
@@ -732,7 +733,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(revealInWorkspace(app.buttons["rotateClockwise"], in: app))
         app.buttons["rotateClockwise"].tap()
         XCTAssertEqual(app.staticTexts["photoRotation"].label, "Rotation: 90°")
-        app.buttons["saveEdits"].tap()
+        saveWorkspace(in: app)
         let savedEdits = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["saveEdits"])
         wait(for: [savedEdits], timeout: 10)
         XCTAssertTrue(workspaceIsVisible(in: app))
@@ -953,6 +954,7 @@ final class CollageMakerUITests: XCTestCase {
         app.buttons["New Collage"].tap()
         XCTAssertTrue(workspaceIsVisible(in: app))
         importTwoPhotos(in: app)
+        saveWorkspace(in: app)
         let preview = collagePreview(in: app)
         let ready = expectation(for: NSPredicate(format: "label == %@", "Collage preview, 2 photos"), evaluatedWith: preview)
         wait(for: [ready], timeout: 15)
@@ -1007,7 +1009,7 @@ final class CollageMakerUITests: XCTestCase {
         attachScreenshot(of: app, named: "workspace-pinned-while-scrolling")
 
         // Save so the same collage can prove reachability after a large-text relaunch.
-        app.buttons["saveEdits"].tap()
+        saveWorkspace(in: app)
         let savedEdits = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["saveEdits"])
         wait(for: [savedEdits], timeout: 10)
         app.buttons["closeProject"].tap()
@@ -1062,6 +1064,133 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(largePane.frame.contains(largePreview.frame))
         XCTAssertLessThanOrEqual(largePane.frame.maxY, workspaceControls(in: app).frame.minY + 1)
         XCTAssertLessThanOrEqual(largePane.frame.maxY, app.frame.maxY - 24)
+    }
+
+    func testNamingAndPhotoLayoutPreviewsWithExpandableWorkspace() throws {
+        let app = launchedApp()
+        XCTAssertTrue(libraryHeading(in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Private by design"].exists)
+        attachScreenshot(of: app, named: "feedback-library")
+        XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
+        app.buttons["New Collage"].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        app.buttons["closeProject"].tap()
+        XCTAssertTrue(libraryHeading(in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts["Name your collage"].exists, "Empty drafts can remain untitled.")
+        XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
+        app.buttons["New Collage"].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        importTwoPhotos(in: app)
+        let preview = collagePreview(in: app)
+        let ready = expectation(for: NSPredicate(format: "label == %@", "Collage preview, 2 photos"), evaluatedWith: preview)
+        wait(for: [ready], timeout: 15)
+        app.buttons["saveEdits"].tap()
+        let name = app.alerts["Name your collage"].textFields["Collage name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["saveCollageName"].firstMatch.isEnabled)
+        attachScreenshot(of: app, named: "feedback-name")
+        app.alerts["Name your collage"].buttons["Cancel"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Untitled collage"].exists)
+        XCTAssertEqual(app.staticTexts["projectPhotoCount"].label, "2 of 16 photos")
+
+        // Export is also a save boundary for an automatically persisted import.
+        app.buttons["exportCollage"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        let title = "Trail trip \(UUID().uuidString.prefix(6))"
+        name.tap()
+        name.typeText("  \(title)  ")
+        app.buttons["saveCollageName"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["exportCreate"].waitForExistence(timeout: 10))
+        app.buttons["closeExport"].tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["saveEdits"].exists)
+        attachScreenshot(of: app, named: "feedback-compact")
+
+        let compact = preview.frame
+        app.buttons["resizePreview"].tap()
+        let enlarged = expectation(for: NSPredicate { _, _ in
+            preview.frame.width > compact.width * 1.15 || preview.frame.height > compact.height * 1.15
+        }, evaluatedWith: preview)
+        wait(for: [enlarged], timeout: 5)
+        XCTAssertEqual(app.buttons["resizePreview"].label, "Compact preview")
+        XCTAssertGreaterThan(workspaceControls(in: app).frame.height, 80)
+        attachScreenshot(of: app, named: "feedback-expanded")
+        app.buttons["resizePreview"].tap()
+        XCTAssertEqual(preview.frame, compact)
+        let stacked = app.buttons[alternateTwoPhotoLayoutID]
+        XCTAssertTrue(revealInWorkspace(stacked, in: app))
+        // Actual fixture photos contain green; the former purple geometry tiles do not.
+        let tile = try XCTUnwrap(stacked.screenshot().image.cgImage)
+        var pixels = [UInt8](repeating: 0, count: tile.width * tile.height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: tile.width, height: tile.height, bitsPerComponent: 8,
+            bytesPerRow: tile.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(tile, in: CGRect(x: 0, y: 0, width: tile.width, height: tile.height))
+        XCTAssertTrue(stride(from: 0, to: pixels.count, by: 4).contains {
+            Int(pixels[$0 + 1]) > Int(pixels[$0]) + 40 && Int(pixels[$0 + 1]) > Int(pixels[$0 + 2]) + 20
+        }, "Layout choices must render the fixture photos, not generic purple slots.")
+        attachScreenshot(of: app, named: "feedback-layouts")
+        stacked.tap()
+        XCTAssertGreaterThan(preview.frame.height / preview.frame.width, 1.5)
+        saveWorkspace(in: app)
+        XCTAssertFalse(name.exists, "An already named collage must not prompt again.")
+        app.buttons["closeProject"].tap()
+        let saved = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "savedProject-", title
+        )).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        let savedID = saved.identifier
+        app.terminate()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", largeContentSizeCategory]
+        app.launch()
+        XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
+        app.buttons[savedID].tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["projectPhotoCount"].label, "2 of 16 photos")
+        XCTAssertEqual(app.buttons["resizePreview"].label, "Enlarge preview")
+        app.buttons["resizePreview"].tap()
+        XCTAssertGreaterThan(workspaceControls(in: app).frame.height, 80)
+        XCTAssertTrue(app.buttons["resizePreview"].isHittable)
+        attachScreenshot(of: app, named: "feedback-large-expanded")
+        app.buttons["resizePreview"].tap()
+        attachScreenshot(of: app, named: "feedback-large-compact")
+    }
+
+    func testUntitledCollagePromptsBeforeLeaving() {
+        let app = launchedApp()
+        XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
+        app.buttons["New Collage"].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        importTwoPhotos(in: app)
+        app.buttons["closeProject"].tap()
+        let name = app.alerts["Name your collage"].textFields["Collage name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        let title = "Named on leaving \(UUID().uuidString.prefix(6))"
+        name.tap()
+        name.typeText(title)
+        app.buttons["saveCollageName"].firstMatch.tap()
+        let saved = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "savedProject-", title
+        )).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        saved.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["projectPhotoCount"].label, "2 of 16 photos")
+        XCTAssertFalse(app.buttons["saveEdits"].exists)
+    }
+
+    private func saveWorkspace(in app: XCUIApplication) {
+        app.buttons["saveEdits"].tap()
+        let name = app.alerts["Name your collage"].textFields["Collage name"]
+        if name.waitForExistence(timeout: 2) {
+            name.tap()
+            name.typeText("Saved collage \(UUID().uuidString.prefix(6))")
+            app.buttons["saveCollageName"].firstMatch.tap()
+        }
+        XCTAssertTrue(app.buttons["saveEdits"].waitForNonExistence(timeout: 10))
     }
 
     private func launchedApp(preferredContentSizeCategory: String? = nil) -> XCUIApplication {
@@ -1317,6 +1446,7 @@ final class CollageMakerUITests: XCTestCase {
     /// largest sizes before permitting their known iOS 26.3 SwiftUI audit warning.
     /// A fixed font fails growth even though the larger grid columns offer more width.
     private func verifyLayoutLabelScaling(in app: XCUIApplication) throws {
+        saveWorkspace(in: app)
         var normalFrames: [String: CGRect] = [:]
         for layout in focusLayouts {
             normalFrames[layout.id] = visibleLayoutLabelFrame(layout, in: app)

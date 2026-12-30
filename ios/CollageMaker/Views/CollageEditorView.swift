@@ -79,6 +79,8 @@ struct CollageEditorView<Photos: View>: View {
                 LayoutChoiceGrid(
                     layouts: catalog.layouts(forPhotoCount: draft.photos.count),
                     selection: current.id,
+                    project: draft,
+                    originalURLs: originalURLs,
                     onSelect: selectLayout
                 )
                 Text("Changing layout resets photo positions, rotation and zoom.")
@@ -379,6 +381,8 @@ private struct SlotThumbnail: View {
 struct LayoutChoiceGrid: View {
     let layouts: [GridLayout]
     let selection: String
+    let project: CollageProject
+    let originalURLs: [UUID: URL]
     let onSelect: (GridLayout) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -394,8 +398,8 @@ struct LayoutChoiceGrid: View {
                     onSelect(layout)
                 } label: {
                     VStack(spacing: 6) {
-                        LayoutThumbnail(layout: layout)
-                            .frame(height: dynamicTypeSize.isAccessibilitySize ? 44 : 52)
+                        LayoutThumbnail(layout: layout, project: project, originalURLs: originalURLs)
+                            .frame(height: 80)
                             .padding(.horizontal, 8)
                             .padding(.top, 8)
                         Text(layout.name)
@@ -424,33 +428,23 @@ struct LayoutChoiceGrid: View {
     }
 }
 
-/// A miniature of one catalog layout. Cell frames come from `CollageGeometry`.
+/// Preview the same assignment/reset rules as tapping a layout, without editing the draft.
 struct LayoutThumbnail: View {
     let layout: GridLayout
+    let project: CollageProject
+    let originalURLs: [UUID: URL]
+
+    private var request: CollagePreviewRequest {
+        var candidate = project
+        try? candidate.selectLayout(layout)
+        return CollagePreviewRequest(
+            project: candidate, layout: layout, originalURLs: originalURLs,
+            compositionSize: layout.compositionSize, maximumPixelSize: 128
+        )
+    }
 
     var body: some View {
-        Canvas { context, size in
-            let settings = CollageSettings(gap: 6, background: .color(RGBAColor(red: 1, green: 1, blue: 1)), borderRadius: 2)
-            guard let geometry = try? CollageGeometry(layout: layout, canvasSize: layout.compositionSize, settings: settings) else {
-                return
-            }
-            let scale = min(size.width / geometry.canvasSize.width, size.height / geometry.canvasSize.height)
-            let origin = CGPoint(
-                x: (size.width - geometry.canvasSize.width * scale) / 2,
-                y: (size.height - geometry.canvasSize.height * scale) / 2
-            )
-            for (index, cell) in geometry.cells.enumerated() {
-                let frame = CGRect(
-                    x: origin.x + cell.frame.minX * scale,
-                    y: origin.y + cell.frame.minY * scale,
-                    width: cell.frame.width * scale,
-                    height: cell.frame.height * scale
-                )
-                let fill = index.isMultiple(of: 2) ? Color.accentColor.opacity(0.55) : Color.accentColor.opacity(0.28)
-                context.fill(Path(roundedRect: frame, cornerRadius: cell.cornerRadius * scale), with: .color(fill))
-            }
-        }
-        .aspectRatio(layout.aspectRatio, contentMode: .fit)
+        CollagePreview(request, showsStatusText: false)
         .accessibilityHidden(true)
     }
 }
