@@ -404,7 +404,7 @@ struct CollageEditorView<Photos: View>: View {
 }
 
 /// A square slot thumbnail from `CollagePreviewLoader.downsample`, off the main actor.
-private struct SlotThumbnail: View {
+struct SlotThumbnail: View {
     let url: URL
     @State private var image: CGImage?
 

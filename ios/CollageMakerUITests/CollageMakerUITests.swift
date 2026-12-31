@@ -1179,6 +1179,87 @@ final class CollageMakerUITests: XCTestCase {
         attachScreenshot(of: app, named: "feedback-large-compact")
     }
 
+    /// Intel simulators cannot run Vision, so a debug-only argument marks every photo as a
+    /// screenshot. Removal itself is the real store path: confirm, persist, relaunch.
+    func testScreenshotHintRemovesAPhotoOnlyAfterConfirmation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = arguments(normalContentSizeCategory) + ["-uiTestTreatPhotosAsScreenshots", "YES"]
+        app.launch()
+        XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
+        app.buttons["New Collage"].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        importTwoPhotos(in: app)
+        let count = app.staticTexts["projectPhotoCount"]
+        let hints = app.staticTexts.matching(identifier: "cleanupHint")
+        let twoHints = expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: hints)
+        wait(for: [twoHints], timeout: 15)
+        XCTAssertEqual(hints.element(boundBy: 0).label, "Photo 1 looks like a screenshot or document.")
+        XCTAssertEqual(hints.element(boundBy: 1).label, "Photo 2 looks like a screenshot or document.")
+        let removeFirst = app.buttons.matching(identifier: "removeHintPhoto").element(boundBy: 0)
+        XCTAssertTrue(revealInWorkspace(removeFirst, in: app))
+        XCTAssertEqual(removeFirst.label, "Remove Photo 1…")
+        // Name and save first: the Save bar would otherwise cover the second hint.
+        saveWorkspace(in: app)
+        XCTAssertTrue(revealInWorkspace(removeFirst, in: app))
+        XCTAssertTrue(app.buttons.matching(identifier: "removeHintPhoto").element(boundBy: 1).isHittable)
+        attachScreenshot(of: app, named: "cleanup-hints")
+
+        // Cancel keeps the photo.
+        removeFirst.tap()
+        let alert = app.alerts["Remove Photo 1?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["keepPhoto"].firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(count.label, "2 of 16 photos")
+
+        // Removal writes the project, so unsaved edits block it until saved or discarded.
+        let stacked = app.buttons[alternateTwoPhotoLayoutID]
+        XCTAssertTrue(revealInWorkspace(stacked, in: app))
+        stacked.tap()
+        XCTAssertTrue(app.buttons["saveEdits"].waitForExistence(timeout: 5))
+        XCTAssertTrue(revealInWorkspace(removeFirst, in: app))
+        XCTAssertFalse(removeFirst.isEnabled)
+        XCTAssertTrue(app.staticTexts["addPhotosBlocked"].label.contains("removing"))
+        app.buttons["Discard"].firstMatch.tap()
+        app.buttons["discardEdits"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["saveEdits"].waitForNonExistence(timeout: 5))
+
+        XCTAssertTrue(revealInWorkspace(removeFirst, in: app))
+        XCTAssertTrue(removeFirst.isEnabled)
+        removeFirst.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["confirmRemovePhoto"].firstMatch.tap()
+        let removed = expectation(for: NSPredicate(format: "label == %@", "1 of 16 photos"), evaluatedWith: count)
+        wait(for: [removed], timeout: 10)
+        XCTAssertEqual(app.staticTexts["importStatus"].label, "Removed Photo 1.")
+        // The remaining photo is now Photo 1, and its hint follows it.
+        let oneHint = expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: hints)
+        wait(for: [oneHint], timeout: 15)
+        XCTAssertEqual(hints.firstMatch.label, "Photo 1 looks like a screenshot or document.")
+        attachScreenshot(of: app, named: "cleanup-hint-after-removal")
+
+        app.buttons["closeProject"].tap()
+        let name = app.alerts["Name your collage"].textFields["Collage name"]
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeText("Removal \(UUID().uuidString.prefix(6))")
+            app.buttons["saveCollageName"].firstMatch.tap()
+        }
+        let saved = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "savedProject-", "1 of 16 photos"
+        )).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        let savedID = saved.identifier
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10), "The removal persisted.")
+        app.buttons[savedID].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        XCTAssertTrue(hints.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(revealInWorkspace(removeFirst, in: app))
+        try auditWorkspace(in: app)
+    }
+
     func testUntitledCollagePromptsBeforeLeaving() {
         let app = launchedApp()
         XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))

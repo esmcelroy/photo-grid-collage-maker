@@ -147,7 +147,10 @@ visible window. Nothing leaves the device, and originals are untouched.
   scaling for all nine two-photo tiles first, then audits the workspace with the toggle on.
   On iOS 26.3 that audit still reports contrast for a section heading hidden behind the
   pinned preview: "Photos" (frame y≈117) before Suggest Arrangement was added, "Layout"
-  (y≈91) since. The controls start at y=352. This is the
+  (y≈91) since. The controls start at y=352. Its largest-text audit, like the picker
+  journey's, also sometimes reports the iOS 26.3 SwiftUI Dynamic Type warning for a
+  header label ("Photos", "Layout" or "2 of 16 photos"). Shipped build 311ed9f reports it
+  the same way, and no exception covers it. This is the
   same off-screen report as the accepted Photo-heading finding (`collage-ios-later.3`).
   It stays an unfiltered failure.
 
@@ -173,6 +176,37 @@ assignment at once (`Analysis/SmartArrangement.swift`, Hungarian method, at most
   including "These photos already fit this layout best."
 - `testSmartPositionToggleIsRememberedAndFinishes` also taps Suggest Arrangement and
   waits for that result before its workspace audit.
+
+## Cleanup hints (Vision, on-device)
+
+When a collage opens or gains photos, the Photos section may show notes such as
+"Photos 2 and 5 look nearly the same." or "Photo 4 looks like a screenshot or document."
+Each note shows small thumbnails of the photos it means and has a Dismiss button, which
+hides it for the rest of the session. Photos are numbered in import order, as in the
+slot labels. Hints change nothing on their own: a note's Remove Photo button (or, for a
+group, a menu to pick which photo) opens a confirmation, and only Remove Photo in that
+alert deletes the photo through `ProjectStore.removePhoto`. The layout then resets to the
+default for the new photo count. Like Add Photos, removal waits for a clean draft and
+blocks other edits while it runs.
+
+- Near-duplicates come from Vision feature prints (`GenerateImageFeaturePrintRequest`,
+  pinned to revision 2) on a 512px downsample. Photos within distance 0.2 are grouped,
+  transitively, so a burst A≈B≈C is one note. On the iPhone 12 an edited copy (3% crop,
+  brighter, low-quality JPEG) measured 0.018, but two different scenes drawn in the same
+  style measured 0.26. The cutoff is kept tight so separate shots of one event are not
+  called duplicates; it has not yet been checked against real photo libraries.
+- Screenshots and documents use the aesthetics request's `isUtility` flag, shared and
+  cached with Suggest Arrangement (`PhotoQualityAnalyzer`).
+- Results are cached per photo and dropped if the photo set changed while analysis ran.
+  Sixteen camera-sized photos take about 0.36 s for feature prints on the iPhone 12.
+- x86 simulators cannot run Vision. In Debug builds only, the launch argument
+  `-uiTestTreatPhotosAsScreenshots YES` marks every photo as a screenshot so
+  `testScreenshotHintRemovesAPhotoOnlyAfterConfirmation` can cover cancel, the unsaved-
+  edits block, removal, renumbering and relaunch. Grouping and wording have unit tests,
+  and real distances are measured by a device test.
+- On iOS 26.3 the accessibility audit flags SwiftUI text set in `.subheadline` as
+  Dynamic Type "partially unsupported" even though it scales; `.body` and `.footnote`
+  text beside it passes. Hint text and buttons therefore use the default `.body`.
 
 ## Models and geometry contracts
 

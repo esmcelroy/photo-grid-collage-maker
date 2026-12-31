@@ -115,22 +115,35 @@ enum SmartArrangement {
 }
 
 /// On-device Vision aesthetics scoring of a bounded copy of each original, cached per photo.
+/// Suggest Arrangement uses the quality; cleanup hints use the utility flag.
 actor PhotoQualityAnalyzer {
-    static let shared = PhotoQualityAnalyzer()
-
-    private var cache: [UUID: Double?] = [:]
-
-    /// Any decode or Vision failure yields nil, so the photo ranks as neutral.
-    func quality(photoID: UUID, url: URL) async -> Double? {
-        if let cached = cache[photoID] { return cached }
-        let score = try? await Self.analyze(url: url)
-        cache.updateValue(score, forKey: photoID)
-        return score
+    struct Scores: Equatable, Sendable {
+        let quality: Double
+        let isUtility: Bool
     }
 
-    static func analyze(url: URL) async throws -> Double {
+    static let shared = PhotoQualityAnalyzer()
+
+    private var cache: [UUID: Scores?] = [:]
+
+    /// Any decode or Vision failure yields nil, so the photo ranks as neutral.
+    func scores(photoID: UUID, url: URL) async -> Scores? {
+        if let cached = cache[photoID] { return cached }
+        let scores = try? await Self.analyze(url: url)
+        cache.updateValue(scores, forKey: photoID)
+        return scores
+    }
+
+    func quality(photoID: UUID, url: URL) async -> Double? {
+        await scores(photoID: photoID, url: url)?.quality
+    }
+
+    static func analyze(url: URL) async throws -> Scores {
         let image = try CollagePreviewLoader.downsample(at: url, maximumPixelSize: PhotoFocusAnalyzer.analysisPixelSize)
-        let scores = try await CalculateImageAestheticsScoresRequest().perform(on: image, orientation: nil)
-        return SmartArrangement.quality(overallScore: scores.overallScore, isUtility: scores.isUtility)
+        let result = try await CalculateImageAestheticsScoresRequest().perform(on: image, orientation: nil)
+        return Scores(
+            quality: SmartArrangement.quality(overallScore: result.overallScore, isUtility: result.isUtility),
+            isUtility: result.isUtility
+        )
     }
 }

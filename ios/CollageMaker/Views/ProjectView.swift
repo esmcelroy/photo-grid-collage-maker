@@ -1,4 +1,5 @@
 import SwiftUI
+import Vision
 
 /// One project-bound editing session. Import completion never changes another project.
 ///
@@ -40,6 +41,12 @@ struct ProjectView: View {
     @State private var arrangeRequest = 0
     @State private var arrangeHandled = 0
     @State private var arranging = false
+    /// Notes about near-duplicate and screenshot photos; dismissing one hides it this session.
+    @State private var hints: [CleanupHint] = []
+    @State private var dismissedHints: Set<String> = []
+    /// The photo a hint offered to remove, awaiting confirmation.
+    @State private var removalCandidate: UUID?
+    @State private var removing = false
 
     private enum SaveDestination { case stay, library, export }
 
@@ -104,7 +111,7 @@ struct ProjectView: View {
                     Label("Projects", systemImage: "chevron.backward")
                         .labelStyle(.titleAndIcon)
                 }
-                .disabled(saving)
+                .disabled(saving || removing)
                 .accessibilityIdentifier("closeProject")
             }
             ToolbarItem(placement: .confirmationAction) {
@@ -124,11 +131,26 @@ struct ProjectView: View {
         .task(id: AnalysisRun(request: arrangeRequest, ready: !loadingOriginals && readError == nil)) {
             await runArrangement()
         }
+        .task(id: HintRun(photoIDs: draft.photos.map(\.id), ready: !loadingOriginals && readError == nil)) {
+            await runHints()
+        }
         // The library's NavigationStack owns this destination. Do not nest another stack.
         .navigationDestination(isPresented: $exporting) {
             if let savedLayout {
                 ExportView(project: project, layout: savedLayout, originalURLs: originalURLs)
             }
+        }
+        .alert(
+            "Remove Photo \(removalCandidate.flatMap(photoNumber) ?? 0)?",
+            isPresented: Binding(get: { removalCandidate != nil }, set: { if !$0 { removalCandidate = nil } }),
+            presenting: removalCandidate
+        ) { photoID in
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("keepPhoto")
+            Button("Remove Photo", role: .destructive) { removePhoto(photoID) }
+                .accessibilityIdentifier("confirmRemovePhoto")
+        } message: { _ in
+            Text("It is deleted from this collage, and the layout resets to fit the remaining photos. Your photo library is not changed.")
         }
         .alert("Discard changes?", isPresented: $confirmingDiscard) {
             Button("Keep Editing", role: .cancel) {}
@@ -258,7 +280,7 @@ struct ProjectView: View {
             }
             addPhotosButton
             if isDirty {
-                Text("Save or discard your changes before adding photos.")
+                Text("Save or discard your changes before adding or removing photos.")
                     .font(.footnote)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -269,6 +291,16 @@ struct ProjectView: View {
                     .font(.body)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("importStatus")
+            }
+            ForEach(hints.filter { !dismissedHints.contains($0.id) }) { hint in
+                CleanupHintRow(
+                    message: CleanupHints.message(for: hint, photos: draft.photos),
+                    urls: hint.photoIDs.compactMap { originalURLs[$0] },
+                    removable: hint.photoIDs.compactMap { id in photoNumber(id).map { (number: $0, id: id) } },
+                    removeEnabled: canRemovePhotos,
+                    onRemove: { removalCandidate = $0 },
+                    onDismiss: { dismissedHints.insert(hint.id) }
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -283,7 +315,7 @@ struct ProjectView: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
-        .disabled(isDirty || saving)
+        .disabled(isDirty || saving || removing)
         .accessibilityIdentifier("addPhotos")
     }
 
@@ -333,7 +365,15 @@ struct ProjectView: View {
     }
 
     private var controlsEnabled: Bool {
-        !saving && !importing && readError == nil && !loadingOriginals
+        !saving && !importing && !removing && readError == nil && !loadingOriginals
+    }
+
+    /// Removal writes the project immediately, so like Add Photos it waits for a clean draft.
+    private var canRemovePhotos: Bool { controlsEnabled && !isDirty }
+
+    /// Photos are numbered in import order, as in hints and slot labels.
+    private func photoNumber(_ id: UUID) -> Int? {
+        draft.photos.firstIndex { $0.id == id }.map { $0 + 1 }
     }
 
     private var canExport: Bool {
@@ -547,6 +587,75 @@ struct ProjectView: View {
         requestSmartPosition()
     }
 
+    /// Deletes one photo from this saved collage after confirmation. The store commits the
+    /// new manifest atomically and selects the default layout for the new photo count.
+    private func removePhoto(_ photoID: UUID) {
+        guard canRemovePhotos, let number = photoNumber(photoID) else { return }
+        removing = true
+        saveError = nil
+        let projectID = project.id
+        Task {
+            do {
+                let updated = try await store.removePhoto(photoID, from: projectID)
+                guard updated.id == project.id else {
+                    removing = false
+                    return
+                }
+                project = updated
+                draft = updated
+                reload += 1
+                requestSmartPosition()
+                statusMessage = "Removed Photo \(number)."
+                AccessibilityNotification.Announcement("Removed Photo \(number).").post()
+                onImport()
+            } catch {
+                saveError = "Photo \(number) could not be removed. Try again."
+            }
+            removing = false
+        }
+    }
+
+    private struct HintRun: Equatable {
+        let photoIDs: [UUID]
+        let ready: Bool
+    }
+
+    /// Finds near-duplicate and screenshot photos on-device. Only notes are produced; the
+    /// project is untouched. A newer photo set cancels the run, and a late result for an
+    /// older set is dropped.
+    private func runHints() async {
+        let photos = draft.photos
+        guard !photos.isEmpty, !loadingOriginals, readError == nil else {
+            hints = []
+            return
+        }
+        var prints: [FeaturePrintObservation?] = []
+        var utility: Set<UUID> = []
+        for photo in photos {
+            guard let url = originalURLs[photo.id] else {
+                prints.append(nil)
+                continue
+            }
+            prints.append(await PhotoFeaturePrintAnalyzer.shared.featurePrint(photoID: photo.id, url: url))
+            if await PhotoQualityAnalyzer.shared.scores(photoID: photo.id, url: url)?.isUtility == true {
+                utility.insert(photo.id)
+            }
+            guard !Task.isCancelled else { return }
+        }
+        guard draft.photos.map(\.id) == photos.map(\.id) else { return }
+        #if DEBUG
+        // UI tests on Intel simulators, where Vision cannot run, reach the hint and
+        // removal flow by treating every photo as a screenshot. Release builds ignore it.
+        if UserDefaults.standard.bool(forKey: "uiTestTreatPhotosAsScreenshots") {
+            utility = Set(photos.map(\.id))
+        }
+        #endif
+        hints = CleanupHints.hints(photoIDs: photos.map(\.id), distance: { i, j in
+            guard let a = prints[i], let b = prints[j] else { return nil }
+            return try? a.distance(to: b)
+        }, utility: utility)
+    }
+
     private func loadOriginals() async {
         loadingOriginals = true
         readError = nil
@@ -567,5 +676,77 @@ struct ProjectView: View {
             readError = "The original photos could not be loaded. Please try again."
         }
         loadingOriginals = false
+    }
+}
+
+/// A dismissible cleanup note with small thumbnails of the photos it means.
+/// It only informs: nothing in the collage changes until the user acts.
+struct CleanupHintRow: View {
+    let message: String
+    let urls: [URL]
+    /// Photos the user may remove from this hint, with their import numbers.
+    let removable: [(number: Int, id: UUID)]
+    let removeEnabled: Bool
+    let onRemove: (UUID) -> Void
+    let onDismiss: () -> Void
+    @ScaledMetric(relativeTo: .footnote) private var thumbnailSide: CGFloat = 32
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: -8) {
+                ForEach(urls.prefix(4), id: \.self) { url in
+                    SlotThumbnail(url: url)
+                        .frame(width: thumbnailSide, height: thumbnailSide)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(uiColor: .systemBackground), lineWidth: 2))
+                }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("cleanupHint")
+                removeControl
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Dismiss")
+            .accessibilityHint(message)
+            .accessibilityIdentifier("dismissHint")
+        }
+        .padding(10)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// One photo: a button. Several: a menu, so the user chooses which one to remove.
+    @ViewBuilder private var removeControl: some View {
+        if removable.count == 1, let photo = removable.first {
+            // Not tinted red: red on the bordered fill fails contrast, and the confirmation
+            // alert already marks the action as destructive.
+            Button { onRemove(photo.id) } label: {
+                Text("Remove Photo \(photo.number)…")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!removeEnabled)
+            .accessibilityIdentifier("removeHintPhoto")
+        } else if removable.count > 1 {
+            Menu {
+                ForEach(removable, id: \.id) { photo in
+                    Button("Remove Photo \(photo.number)…", role: .destructive) { onRemove(photo.id) }
+                }
+            } label: {
+                Text("Remove a Photo…")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!removeEnabled)
+            .accessibilityIdentifier("removeHintPhoto")
+        }
     }
 }

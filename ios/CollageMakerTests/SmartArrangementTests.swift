@@ -137,7 +137,7 @@ struct SmartArrangementTests {
         let clock = ContinuousClock()
         var scores: [Double] = []
         let elapsed = try await clock.measure {
-            for url in urls { scores.append(try await PhotoQualityAnalyzer.analyze(url: url)) }
+            for url in urls { scores.append(try await PhotoQualityAnalyzer.analyze(url: url).quality) }
         }
         print("Suggest Arrangement 16-photo scoring: \(elapsed), scores \(scores.map { ($0 * 100).rounded() / 100 })")
         #expect(scores.count == 16)
