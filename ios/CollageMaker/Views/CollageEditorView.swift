@@ -10,9 +10,11 @@ struct CollageEditorView<Photos: View>: View {
     let enabled: Bool
     @Binding var smartPosition: Bool
     let positioning: Bool
+    let arranging: Bool
     let onError: (String) -> Void
     /// Called after a different layout resets slot assignments and transforms.
     let onLayoutReset: () -> Void
+    let onSuggestArrangement: () -> Void
     @ViewBuilder let photosSection: () -> Photos
 
     @State private var selectedArea = ""
@@ -91,11 +93,34 @@ struct CollageEditorView<Photos: View>: View {
                     .font(.footnote)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                if draft.photos.count > 1 { suggestArrangementButton }
                 smartPositionToggle
             } else {
                 Text("This collage's layout is unavailable.")
                     .font(.subheadline)
                     .foregroundStyle(.primary)
+            }
+        }
+    }
+
+    private var suggestArrangementButton: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                selectedArea = ""
+                swapArea = ""
+                onSuggestArrangement()
+            } label: {
+                Label("Suggest Arrangement", systemImage: "wand.and.stars")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .disabled(arranging)
+            .accessibilityHint("Places photos in slots that fit their shape, with the best photos in the largest slots.")
+            .accessibilityIdentifier("suggestArrangement")
+            if arranging {
+                ProgressView("Comparing photos…")
+                    .font(.footnote)
+                    .accessibilityIdentifier("suggestArrangementProgress")
             }
         }
     }

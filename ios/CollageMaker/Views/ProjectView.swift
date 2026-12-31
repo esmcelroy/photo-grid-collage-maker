@@ -36,6 +36,10 @@ struct ProjectView: View {
     @State private var smartRequest = 0
     @State private var smartHandled = 0
     @State private var positioning = false
+    /// Suggest Arrangement requests, answered the same way as Smart Position's.
+    @State private var arrangeRequest = 0
+    @State private var arrangeHandled = 0
+    @State private var arranging = false
 
     private enum SaveDestination { case stay, library, export }
 
@@ -77,8 +81,10 @@ struct ProjectView: View {
                     }
                 ),
                 positioning: positioning,
+                arranging: arranging,
                 onError: { saveError = $0 },
                 onLayoutReset: requestSmartPosition,
+                onSuggestArrangement: { arrangeRequest += 1 },
                 photosSection: { photosSection }
             )
             .accessibilityIdentifier("workspaceControls")
@@ -112,8 +118,11 @@ struct ProjectView: View {
         .interactiveDismissDisabled(isDirty || saving)
         .task(id: reload) { await loadOriginals() }
         // Waits for originals; a newer request or leaving the project cancels the run.
-        .task(id: SmartPositionRun(request: smartRequest, ready: !loadingOriginals && readError == nil)) {
+        .task(id: AnalysisRun(request: smartRequest, ready: !loadingOriginals && readError == nil)) {
             await runSmartPosition()
+        }
+        .task(id: AnalysisRun(request: arrangeRequest, ready: !loadingOriginals && readError == nil)) {
+            await runArrangement()
         }
         // The library's NavigationStack owns this destination. Do not nest another stack.
         .navigationDestination(isPresented: $exporting) {
@@ -451,7 +460,7 @@ struct ProjectView: View {
         onImport()
     }
 
-    private struct SmartPositionRun: Equatable {
+    private struct AnalysisRun: Equatable {
         let request: Int
         let ready: Bool
     }
@@ -488,6 +497,54 @@ struct ProjectView: View {
               draft.photos == start.photos, draft.positions == start.positions,
               let next = try? SmartPosition.apply(focus: focus, to: draft, layout: layout) else { return }
         draft = next
+    }
+
+    /// Scores this project's photos on-device, then reassigns the current layout's slots.
+    /// Like Smart Position, a result is dropped if the draft changed while it ran.
+    /// Each photo keeps its own crop, rotation and zoom when it moves, as in a swap.
+    private func runArrangement() async {
+        let request = arrangeRequest
+        guard request > arrangeHandled, !loadingOriginals, readError == nil else { return }
+        let start = draft
+        guard let layout = draftLayout, start.photos.count > 1 else {
+            arrangeHandled = request
+            return
+        }
+        arranging = true
+        defer { if arrangeRequest == request || arrangeHandled >= arrangeRequest { arranging = false } }
+        var quality: [UUID: Double] = [:]
+        for photo in start.photos {
+            if let url = originalURLs[photo.id],
+               let score = await PhotoQualityAnalyzer.shared.quality(photoID: photo.id, url: url) {
+                quality[photo.id] = score
+            }
+            guard !Task.isCancelled else { return }
+        }
+        arrangeHandled = request
+        // The status line is in the Photos section, above the button; announce it too.
+        func report(_ message: String) {
+            statusMessage = message
+            AccessibilityNotification.Announcement(message).post()
+        }
+        guard draft == start else {
+            report("The collage changed while photos were compared. Tap Suggest Arrangement to try again.")
+            return
+        }
+        guard let next = try? SmartArrangement.arrange(start, layout: layout, quality: quality) else {
+            saveError = "An arrangement could not be suggested."
+            return
+        }
+        guard next.positions.map(\.photoID) != start.positions.map(\.photoID) else {
+            report("These photos already fit this layout best.")
+            return
+        }
+        draft = next
+        report(quality.isEmpty
+            ? "Arranged photos by shape. Save to keep it."
+            : "Arranged photos by shape and quality. Save to keep it.")
+        // Photos keep their own edits, but a new slot shape changes what is visible. Like
+        // turning the toggle on, this explicit request recenters faces (position only).
+        requestSmartPosition()
     }
 
     private func loadOriginals() async {

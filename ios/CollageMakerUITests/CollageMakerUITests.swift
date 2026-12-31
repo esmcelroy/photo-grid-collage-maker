@@ -1238,6 +1238,20 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "1")
         attachScreenshot(of: app, named: "smart-position-on")
         XCTAssertTrue(app.descendants(matching: .any)["smartPositionProgress"].waitForNonExistence(timeout: 30))
+
+        // Suggest Arrangement finishes with a result the user can see and hear.
+        let suggest = app.buttons["suggestArrangement"]
+        XCTAssertTrue(revealInWorkspace(suggest, in: app))
+        suggest.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["suggestArrangementProgress"].waitForNonExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["smartPositionProgress"].waitForNonExistence(timeout: 30))
+        let status = app.staticTexts["importStatus"]
+        let arranged = expectation(for: NSPredicate(
+            format: "label BEGINSWITH %@ OR label == %@", "Arranged photos by shape", "These photos already fit this layout best."
+        ), evaluatedWith: status)
+        wait(for: [arranged], timeout: 10)
+        XCTAssertTrue(suggest.isEnabled)
+        attachScreenshot(of: app, named: "suggest-arrangement-done")
         try auditWorkspace(in: app)
 
         // Moved positions are unsaved edits; leaving discards them and keeps the saved photos.
@@ -1586,6 +1600,9 @@ final class CollageMakerUITests: XCTestCase {
         _ layout: (id: String, label: String), in app: XCUIApplication
     ) -> CGRect {
         let button = app.buttons[layout.id]
+        // The lazy grid unloads tiles scrolled out of view. A missing tile may be above,
+        // so start again from the top and search forward.
+        if !button.exists { scrollWorkspace(toTopIn: app) }
         XCTAssertTrue(revealInWorkspace(button, in: app), layout.id)
         let label = button.staticTexts[layout.label]
         XCTAssertTrue(label.exists, layout.label)

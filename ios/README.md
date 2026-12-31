@@ -145,10 +145,34 @@ visible window. Nothing leaves the device, and originals are untouched.
   create a Vision inference context, so the two Vision tests skip there and run on device.
 - The UI journey `testSmartPositionToggleIsRememberedAndFinishes` measures layout-label
   scaling for all nine two-photo tiles first, then audits the workspace with the toggle on.
-  On iOS 26.3 that audit still reports contrast for the "Photos" heading while it is
-  hidden behind the pinned preview (frame y≈117, controls start at y=352). This is the
+  On iOS 26.3 that audit still reports contrast for a section heading hidden behind the
+  pinned preview: "Photos" (frame y≈117) before Suggest Arrangement was added, "Layout"
+  (y≈91) since. The controls start at y=352. This is the
   same off-screen report as the accepted Photo-heading finding (`collage-ios-later.3`).
   It stays an unfiltered failure.
+
+## Suggest Arrangement (Vision, on-device)
+
+The Layout section's Suggest Arrangement button reassigns the current layout's slots.
+It follows the web app's `suggestPhotoArrangement` rules: shape first, then better
+photos in larger slots. Unlike the web app's greedy passes, it solves the whole
+assignment at once (`Analysis/SmartArrangement.swift`, Hungarian method, at most 16×16).
+
+- Each photo–slot cost is 2 × |ln(photo aspect) − ln(slot aspect)| − quality × slot area
+  ÷ largest slot area. A quarter-turned photo counts as its rotated shape. A shape
+  mismatch outweighs quality, so a portrait photo keeps a tall slot even when a better
+  square photo wants it. Exact ties keep import order.
+- Quality is Vision's `CalculateImageAestheticsScoresRequest` overall score mapped from
+  −1…1 to 0…1, on a 1024px downsample. Utility images such as screenshots score 0.
+  Photos without a score (x86 simulators, decode failures) count as 0.5, so the
+  arrangement then follows shape alone, and the status line says so.
+- Each photo keeps its crop, rotation and zoom when it moves, as in a swap. When Smart
+  Position is on, it then recenters faces for the new slot shapes (position only).
+- The result is an unsaved draft. It is dropped if the draft changed while photos were
+  being scored. The status line and a VoiceOver announcement report the result,
+  including "These photos already fit this layout best."
+- `testSmartPositionToggleIsRememberedAndFinishes` also taps Suggest Arrangement and
+  waits for that result before its workspace audit.
 
 ## Models and geometry contracts
 

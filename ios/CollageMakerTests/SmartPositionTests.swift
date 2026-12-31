@@ -149,7 +149,7 @@ struct SmartPositionTests {
         #expect(elapsed < .seconds(60))
     }
 
-    private static func write(_ image: CGImage, to url: URL, type: UTType) throws {
+    static func write(_ image: CGImage, to url: URL, type: UTType) throws {
         let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
         #expect(CGImageDestinationFinalize(destination))
