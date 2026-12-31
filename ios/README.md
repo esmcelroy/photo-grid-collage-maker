@@ -125,15 +125,30 @@ names under `.amp/in/` and `.amp/in/artifacts/`. The 105-layout drift and native
 checks pass. These refinements remain local and uncommitted, pending review of the finding
 and permission to push/install; existing iPhone projects have not been touched.
 
-## Optional automatic positioning
+## Smart Position (Vision, on-device)
 
-Apple Vision provides on-device face rectangles and attention/objectness saliency;
-Apple's [saliency cropping example](https://developer.apple.com/documentation/vision/cropping-images-using-saliency)
-explicitly covers keeping interesting regions inside a crop. These can supply focal
-points for an optional Smart Position control without sending photos to a server.
-They do not generate collage layouts. A follow-up should default off, preserve originals,
-leave manual adjustments in control, and discard stale analysis after project/layout changes.
-No Vision analysis or automatic repositioning is implemented in this refinement.
+Smart Position is an editor toggle under Layout, off by default and remembered across
+launches. When it is on, `Analysis/SmartPosition.swift` analyzes a 1024px downsample of
+each photo with Apple Vision and moves the photo inside its slot so the focus sits in the
+visible window. Nothing leaves the device, and originals are untouched.
+
+- Focus priority: the union of face rectangles, then people rectangles (using a head-height
+  point), then objectness-based saliency. A saliency box covering 90% or more of the image
+  is ignored. Attention-based saliency was rejected: on device its box spread over most of
+  the image.
+- Only position changes. Rotation and zoom stay as they are, and an axis with no overflow
+  keeps its value. Turning the toggle on, changing layout, and importing photos request
+  analysis. The result is dropped if the collage, layout, photos, or positions changed
+  while it ran, so manual adjustments win. Applied positions are unsaved edits.
+- Results are cached by photo ID in the `PhotoFocusAnalyzer` actor.
+- On the iPhone 12, 16 camera-sized JPEGs analyze in about 0.74 s. x86 simulators cannot
+  create a Vision inference context, so the two Vision tests skip there and run on device.
+- The UI journey `testSmartPositionToggleIsRememberedAndFinishes` measures layout-label
+  scaling for all nine two-photo tiles first, then audits the workspace with the toggle on.
+  On iOS 26.3 that audit still reports contrast for the "Photos" heading while it is
+  hidden behind the pinned preview (frame y≈117, controls start at y=352). This is the
+  same off-screen report as the accepted Photo-heading finding (`collage-ios-later.3`).
+  It stays an unfiltered failure.
 
 ## Models and geometry contracts
 
@@ -427,10 +442,10 @@ This is neither missing growth nor clipping. [Apple DTS documents the same Swift
 warning](https://developer.apple.com/forums/thread/828525): the audit checks a UIKit
 font-adjustment flag that synthesized SwiftUI accessibility nodes may not expose.
 The owner approved a narrow exception with retained scaling checks. The picker/edit
-journey now measures all four Focus labels in the same saved project at explicit Large
+journey now measures all nine two-photo layout labels in the same saved project at explicit Large
 and Accessibility XXXL settings. Each label must be hittable, fully contained and grow
 by more than 1.5× in height before it can qualify; a fixed 15pt font stays on one line
-at either grid width and must fail. The audit policy is limited to iOS 26.3, those four
+at either grid width and must fail. The audit policy is limited to iOS 26.3, those nine
 labels under their exact layout buttons, the exact SwiftUI font warning, matching
 nonempty visible frames, and at most one report per label per audit. Every acceptance
 is logged and attached. Other labels, categories, OS versions, element-less reports,

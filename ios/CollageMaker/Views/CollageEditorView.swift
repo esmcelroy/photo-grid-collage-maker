@@ -8,7 +8,11 @@ struct CollageEditorView<Photos: View>: View {
     let catalog: LayoutCatalog
     let originalURLs: [UUID: URL]
     let enabled: Bool
+    @Binding var smartPosition: Bool
+    let positioning: Bool
     let onError: (String) -> Void
+    /// Called after a different layout resets slot assignments and transforms.
+    let onLayoutReset: () -> Void
     @ViewBuilder let photosSection: () -> Photos
 
     @State private var selectedArea = ""
@@ -87,10 +91,32 @@ struct CollageEditorView<Photos: View>: View {
                     .font(.footnote)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                smartPositionToggle
             } else {
                 Text("This collage's layout is unavailable.")
                     .font(.subheadline)
                     .foregroundStyle(.primary)
+            }
+        }
+    }
+
+    private var smartPositionToggle: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $smartPosition) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Smart Position")
+                    Text("Keeps faces and subjects in view when photos are placed. Your own adjustments are kept.")
+                        .font(.footnote)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("smartPosition")
+            if positioning {
+                ProgressView("Finding faces and subjects…")
+                    .font(.footnote)
+                    .accessibilityIdentifier("smartPositionProgress")
             }
         }
     }
@@ -310,9 +336,11 @@ struct CollageEditorView<Photos: View>: View {
 
     private func selectLayout(_ layout: GridLayout) {
         do {
+            let changed = draft.selectedLayoutID != layout.id
             try draft.selectLayout(layout)
             selectedArea = ""
             swapArea = ""
+            if changed { onLayoutReset() }
         } catch {
             onError("That layout could not be selected.")
         }

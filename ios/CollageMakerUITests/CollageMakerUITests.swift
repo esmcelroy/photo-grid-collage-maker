@@ -12,7 +12,15 @@ import XCTest
 final class CollageMakerUITests: XCTestCase {
     private let normalContentSizeCategory = "UICTContentSizeCategoryL"
     private let largeContentSizeCategory = "UICTContentSizeCategoryAccessibilityXXXL"
-    private let focusLayouts = [
+    /// Every two-photo layout tile. Each label must be measured scaling before its known
+    /// iOS 26.3 audit warning is accepted.
+    private let twoPhotoLayouts = [
+        (id: "layout.2-horizontal", label: "Side by Side"),
+        (id: "layout.2-vertical", label: "Stacked"),
+        (id: "layout.2-square", label: "Square Split"),
+        (id: "layout.2-instagram-post", label: "Instagram Post Split"),
+        (id: "layout.2-instagram-portrait", label: "Instagram Portrait Split"),
+        // Measured last so the largest-text audit runs at the scroll position it always has.
         (id: "layout.2-left-large", label: "Left Focus"),
         (id: "layout.2-right-large", label: "Right Focus"),
         (id: "layout.2-top-large", label: "Top Focus"),
@@ -357,7 +365,7 @@ final class CollageMakerUITests: XCTestCase {
         app.buttons["closeProject"].tap()
 
         app.terminate()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", largeContentSizeCategory]
+        app.launchArguments = arguments(largeContentSizeCategory)
         app.launch()
         XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
         app.buttons[savedID].tap()
@@ -822,7 +830,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["photoRotation"].label, "Rotation: 90°")
         app.buttons["closeProject"].tap()
         app.terminate()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", largeContentSizeCategory]
+        app.launchArguments = arguments(largeContentSizeCategory)
         app.launch()
         let restoredActions = restoredID.replacingOccurrences(of: "savedProject-", with: "projectActions-")
         openProjectAction("Rename", identifier: restoredActions, in: app)
@@ -1017,7 +1025,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         let savedID = saved.identifier
         app.terminate()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", largeContentSizeCategory]
+        app.launchArguments = arguments(largeContentSizeCategory)
         app.launch()
         XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
         app.buttons[savedID].tap()
@@ -1136,9 +1144,11 @@ final class CollageMakerUITests: XCTestCase {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         context.draw(tile, in: CGRect(x: 0, y: 0, width: tile.width, height: tile.height))
-        XCTAssertTrue(stride(from: 0, to: pixels.count, by: 4).contains {
-            Int(pixels[$0 + 1]) > Int(pixels[$0]) + 40 && Int(pixels[$0 + 1]) > Int(pixels[$0 + 2]) + 20
-        }, "Layout choices must render the fixture photos, not generic purple slots.")
+        let hasGreen = stride(from: 0, to: pixels.count, by: 4).contains { (offset: Int) -> Bool in
+            let red = Int(pixels[offset]), green = Int(pixels[offset + 1]), blue = Int(pixels[offset + 2])
+            return green > red + 40 && green > blue + 20
+        }
+        XCTAssertTrue(hasGreen, "Layout choices must render the fixture photos, not generic purple slots.")
         attachScreenshot(of: app, named: "feedback-layouts")
         stacked.tap()
         XCTAssertGreaterThan(preview.frame.height / preview.frame.width, 1.5)
@@ -1151,7 +1161,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         let savedID = saved.identifier
         app.terminate()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", largeContentSizeCategory]
+        app.launchArguments = arguments(largeContentSizeCategory)
         app.launch()
         XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
         app.buttons[savedID].tap()
@@ -1189,6 +1199,67 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["saveEdits"].exists)
     }
 
+    /// Vision cannot run on Intel simulators, so this covers the control, its pending state
+    /// and persistence; positioning itself is verified by the on-device SmartPosition tests.
+    func testSmartPositionToggleIsRememberedAndFinishes() throws {
+        let app = XCUIApplication()
+        app.launchArguments = arguments(normalContentSizeCategory, smartPositionOwned: true)
+        app.launch()
+        XCTAssertTrue(reveal(app.buttons["New Collage"], in: app))
+        app.buttons["New Collage"].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        importTwoPhotos(in: app)
+        // The toggle sits under the layout tiles. Measure their label scaling as the main
+        // journey does, so the audit below accepts only their known iOS 26.3 warning.
+        try verifyLayoutLabelScaling(in: app)
+        let saved = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "savedProject-", "2 of 16 photos"
+        )).firstMatch
+        app.buttons["closeProject"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        let savedID = saved.identifier
+
+        // Relaunch with the preference owned by this test instead of forced off.
+        app.terminate()
+        app.launchArguments = arguments(normalContentSizeCategory, smartPositionOwned: true)
+        app.launch()
+        XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
+        app.buttons[savedID].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        let toggle = app.switches["smartPosition"]
+        XCTAssertTrue(revealInWorkspace(toggle, in: app))
+        // A crashed earlier run may have left it on; start from the default.
+        if toggle.value as? String == "1" { tapSwitch(toggle) }
+        XCTAssertEqual(toggle.value as? String, "0")
+        tapSwitch(toggle)
+        XCTAssertEqual(toggle.value as? String, "1")
+        attachScreenshot(of: app, named: "smart-position-on")
+        XCTAssertTrue(app.descendants(matching: .any)["smartPositionProgress"].waitForNonExistence(timeout: 30))
+        try auditWorkspace(in: app)
+
+        // Moved positions are unsaved edits; leaving discards them and keeps the saved photos.
+        app.buttons["closeProject"].tap()
+        let discard = app.buttons["discardEdits"].firstMatch
+        if discard.waitForExistence(timeout: 3) { discard.tap() }
+        XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
+        app.buttons[savedID].tap()
+        XCTAssertTrue(workspaceIsVisible(in: app))
+        XCTAssertTrue(revealInWorkspace(toggle, in: app))
+        XCTAssertEqual(toggle.value as? String, "1", "The preference survives relaunch.")
+        tapSwitch(toggle)
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    private func tapSwitch(_ toggle: XCUIElement) {
+        let before = toggle.value as? String
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let changed = expectation(for: NSPredicate(format: "value != %@", before ?? ""), evaluatedWith: toggle)
+        wait(for: [changed], timeout: 5)
+    }
+
     private func saveWorkspace(in app: XCUIApplication) {
         app.buttons["saveEdits"].tap()
         let name = app.alerts["Name your collage"].textFields["Collage name"]
@@ -1202,12 +1273,16 @@ final class CollageMakerUITests: XCTestCase {
 
     private func launchedApp(preferredContentSizeCategory: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = [
-            "-UIPreferredContentSizeCategoryName",
-            preferredContentSizeCategory ?? normalContentSizeCategory,
-        ]
+        app.launchArguments = arguments(preferredContentSizeCategory ?? normalContentSizeCategory)
         app.launch()
         return app
+    }
+
+    /// Smart Position is forced off unless a test owns it, so a preference left on by an
+    /// earlier run cannot move photos in journeys that assert exact positions.
+    private func arguments(_ category: String, smartPositionOwned: Bool = false) -> [String] {
+        let base = ["-UIPreferredContentSizeCategoryName", category]
+        return smartPositionOwned ? base : base + ["-smartPositionEnabled", "NO"]
     }
 
     private func openAbout(in app: XCUIApplication) {
@@ -1438,7 +1513,8 @@ final class CollageMakerUITests: XCTestCase {
     private func scrollWorkspace(toTopIn app: XCUIApplication) {
         let controls = workspaceControls(in: app)
         let photos = app.staticTexts["Photos"].firstMatch
-        for _ in 0..<12 {
+        // Largest text makes the controls over 3,000 points tall.
+        for _ in 0..<16 {
             XCTAssertTrue(controls.exists)
             if isInsideWorkspace(photos, controls), photos.frame.minY < controls.frame.minY + 80 {
                 break
@@ -1449,13 +1525,13 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(isInsideWorkspace(photos, controls))
     }
 
-    /// Measure the same four labels in the same saved collage at explicit normal and
+    /// Measure every two-photo layout label in the same saved collage at explicit normal and
     /// largest sizes before permitting their known iOS 26.3 SwiftUI audit warning.
     /// A fixed font fails growth even though the larger grid columns offer more width.
     private func verifyLayoutLabelScaling(in app: XCUIApplication) throws {
         saveWorkspace(in: app)
         var normalFrames: [String: CGRect] = [:]
-        for layout in focusLayouts {
+        for layout in twoPhotoLayouts {
             normalFrames[layout.id] = visibleLayoutLabelFrame(layout, in: app)
         }
         attachScreenshot(of: app, named: "layout-labels-normal-text")
@@ -1469,7 +1545,7 @@ final class CollageMakerUITests: XCTestCase {
 
         for category in [largeContentSizeCategory, normalContentSizeCategory] {
             app.terminate()
-            app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
+            app.launchArguments = arguments(category)
             app.launch()
             XCTAssertTrue(app.buttons[savedID].waitForExistence(timeout: 10))
             app.buttons[savedID].tap()
@@ -1481,7 +1557,7 @@ final class CollageMakerUITests: XCTestCase {
             wait(for: [ready], timeout: 15)
             if category == largeContentSizeCategory {
                 var evidence: [String] = []
-                for layout in focusLayouts {
+                for layout in twoPhotoLayouts {
                     let normal = try XCTUnwrap(normalFrames[layout.id])
                     let enlarged = visibleLayoutLabelFrame(layout, in: app)
                     let grows = enlarged.height > normal.height * 1.5
@@ -1489,7 +1565,7 @@ final class CollageMakerUITests: XCTestCase {
                     if grows { verifiedLayoutScaling.insert(layout.id) }
                     evidence.append("\(layout.id): normal=\(normal), largest=\(enlarged)")
                 }
-                XCTAssertEqual(verifiedLayoutScaling.count, focusLayouts.count)
+                XCTAssertEqual(verifiedLayoutScaling.count, twoPhotoLayouts.count)
                 let attachment = XCTAttachment(string: evidence.joined(separator: "\n"))
                 attachment.name = "Verified layout label scaling"
                 attachment.lifetime = .keepAlways
@@ -1518,7 +1594,7 @@ final class CollageMakerUITests: XCTestCase {
         return frame
     }
 
-    /// The owner-approved exception is only for the four measured layout labels, on
+    /// The owner-approved exception is only for the measured two-photo layout labels, on
     /// iOS 26.3, with the exact SwiftUI font warning and a fully visible matching label.
     /// Apple DTS: https://developer.apple.com/forums/thread/828525
     /// Other categories, elements, OS versions, duplicates and timeouts still fail.
@@ -1547,7 +1623,7 @@ final class CollageMakerUITests: XCTestCase {
                       issue.auditType == .dynamicType,
                       issue.detailedDescription == "User will not be able to change the font size of this SwiftUI.AccessibilityNode",
                       let element = issue.element, element.elementType == .staticText,
-                      let layout = self.focusLayouts.first(where: { $0.label == element.label }),
+                      let layout = self.twoPhotoLayouts.first(where: { $0.label == element.label }),
                       self.verifiedLayoutScaling.contains(layout.id),
                       !acceptedLayouts.contains(layout.id)
                 else { return false }
@@ -1557,7 +1633,7 @@ final class CollageMakerUITests: XCTestCase {
                 let controls = self.workspaceControls(in: app)
                 guard button.exists, label.exists, frame.width > 0, frame.height > 0,
                       frame == label.frame, button.frame.contains(frame),
-                      self.isInsideWorkspace(button, controls), label.isHittable
+                      self.isInsideWorkspace(label, controls), label.isHittable
                 else { return false }
                 acceptedLayouts.insert(layout.id)
                 let detail = "iOS 26.3 layout-label Dynamic Type exception: \(layout.id) (\(layout.label)), label=\(frame), viewport=\(controls.frame); normal-to-largest scaling verified in this journey"

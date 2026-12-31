@@ -30,6 +30,12 @@ struct ProjectView: View {
     @State private var naming = false
     @State private var nameDraft = ""
     @State private var afterNaming = SaveDestination.stay
+    /// A remembered preference, like the web app's. Off by default.
+    @AppStorage("smartPositionEnabled") private var smartPositionEnabled = false
+    /// Explicit Smart Position requests; `smartHandled` is the last one answered.
+    @State private var smartRequest = 0
+    @State private var smartHandled = 0
+    @State private var positioning = false
 
     private enum SaveDestination { case stay, library, export }
 
@@ -62,7 +68,17 @@ struct ProjectView: View {
                 catalog: catalog,
                 originalURLs: originalURLs,
                 enabled: controlsEnabled,
+                smartPosition: Binding(
+                    get: { smartPositionEnabled },
+                    set: { enabled in
+                        smartPositionEnabled = enabled
+                        // Turning it on explicitly reapplies to every slot, as on the web.
+                        if enabled { smartRequest += 1 }
+                    }
+                ),
+                positioning: positioning,
                 onError: { saveError = $0 },
+                onLayoutReset: requestSmartPosition,
                 photosSection: { photosSection }
             )
             .accessibilityIdentifier("workspaceControls")
@@ -95,6 +111,10 @@ struct ProjectView: View {
         }
         .interactiveDismissDisabled(isDirty || saving)
         .task(id: reload) { await loadOriginals() }
+        // Waits for originals; a newer request or leaving the project cancels the run.
+        .task(id: SmartPositionRun(request: smartRequest, ready: !loadingOriginals && readError == nil)) {
+            await runSmartPosition()
+        }
         // The library's NavigationStack owns this destination. Do not nest another stack.
         .navigationDestination(isPresented: $exporting) {
             if let savedLayout {
@@ -419,6 +439,8 @@ struct ProjectView: View {
             project = report.project
             draft = report.project
             reload += 1
+            // The import reassigned every slot with default transforms; nothing manual is lost.
+            requestSmartPosition()
             statusMessage = "Imported \(report.imported.count) photos."
             if !report.failures.isEmpty {
                 statusMessage = "Imported \(report.imported.count) photos. \(report.failures.count) could not be added. Choose those photos again to retry."
@@ -427,6 +449,45 @@ struct ProjectView: View {
             statusMessage = "Photos could not be imported. Tap Add Photos to try again."
         }
         onImport()
+    }
+
+    private struct SmartPositionRun: Equatable {
+        let request: Int
+        let ready: Bool
+    }
+
+    private func requestSmartPosition() {
+        if smartPositionEnabled { smartRequest += 1 }
+    }
+
+    /// Analyzes this project's photos on-device, then moves them in the current draft.
+    /// Any manual edit, discard, layout or photo change while it runs wins: the result is
+    /// dropped rather than applied late. Applying it makes a normal unsaved draft.
+    private func runSmartPosition() async {
+        let request = smartRequest
+        guard smartPositionEnabled, request > smartHandled, !loadingOriginals, readError == nil else { return }
+        let start = draft
+        guard let layout = draftLayout, !start.photos.isEmpty else {
+            smartHandled = request
+            return
+        }
+        // Right after an import, wait for the new originals instead of answering early.
+        guard start.photos.allSatisfy({ originalURLs[$0.id] != nil }) else { return }
+        positioning = true
+        defer { if smartRequest == request || smartHandled >= smartRequest { positioning = false } }
+        var focus: [UUID: CGPoint] = [:]
+        for photo in start.photos {
+            guard let url = originalURLs[photo.id] else { continue }
+            if let point = await PhotoFocusAnalyzer.shared.focus(photoID: photo.id, url: url) {
+                focus[photo.id] = point
+            }
+            guard !Task.isCancelled else { return }
+        }
+        smartHandled = request
+        guard draft.id == start.id, draft.selectedLayoutID == start.selectedLayoutID,
+              draft.photos == start.photos, draft.positions == start.positions,
+              let next = try? SmartPosition.apply(focus: focus, to: draft, layout: layout) else { return }
+        draft = next
     }
 
     private func loadOriginals() async {
