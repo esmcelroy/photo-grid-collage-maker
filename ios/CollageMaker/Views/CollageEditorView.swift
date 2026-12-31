@@ -144,7 +144,7 @@ struct CollageEditorView<Photos: View>: View {
                     .accessibilityIdentifier("photoControls")
                 Text(selectedArea.isEmpty
                     ? "Choose a photo above to adjust its crop, rotation and zoom. Layout and Style stay open."
-                    : "Slot adjustments stay with the slot when photos are swapped.")
+                    : "Crop, rotation and zoom move with the photo when photos are swapped.")
                     .font(.footnote)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)

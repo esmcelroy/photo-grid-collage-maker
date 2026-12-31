@@ -34,14 +34,16 @@ struct CollageProjectTests {
         #expect(decoded.positions[0].transform == PhotoTransform(positionX: 0, positionY: 1, rotationDegrees: 90, scale: 0.5))
     }
 
-    @Test func swappingPreservesSlotTransformsAndCanBeReversed() throws {
+    @Test func swappingMovesTransformsWithPhotosAndCanBeReversed() throws {
         var swapped = project()
         let original = swapped
         try swapped.swapPhotos(fromArea: "a", toArea: "b")
+        #expect(swapped.positions[0].area == "a")
+        #expect(swapped.positions[1].area == "b")
         #expect(swapped.positions[0].photoID == original.photos[1].id)
         #expect(swapped.positions[1].photoID == original.photos[0].id)
-        #expect(swapped.positions[0].transform == PhotoTransform(positionX: 0, positionY: 1, rotationDegrees: 90, scale: 0.5))
-        #expect(swapped.positions[1].transform == PhotoTransform())
+        #expect(swapped.positions[0].transform == PhotoTransform())
+        #expect(swapped.positions[1].transform == PhotoTransform(positionX: 0, positionY: 1, rotationDegrees: 90, scale: 0.5))
         try swapped.validate(catalog: LayoutCatalog())
         try swapped.swapPhotos(fromArea: "b", toArea: "a")
         #expect(swapped == original)

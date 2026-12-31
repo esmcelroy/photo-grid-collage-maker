@@ -31,8 +31,8 @@ edits use the same atomic save. Leaving an unnamed collage that has no photos de
 project to the library; a named empty collage is kept. The library keeps project
 actions and recovery messages without promotional information blocks; About retains the
 privacy and working-name information. Selecting a different layout resets assignments
-and transforms; swapping keeps transforms
-with the slots, matching the web editor. Editing is disabled during photo import.
+and transforms; swapping moves each photo's transform
+with the photo, matching the web editor. Editing is disabled during photo import.
 Library project actions include rename, independent duplication, confirmed deletion,
 and native backup/restore. Export offers exact-size PNG/JPEG images through the system
 share sheet. The product scope and rules are in [`AGENTS.md`](AGENTS.md).
@@ -170,8 +170,8 @@ an export aspect-ratio or rasterization policy.
 and clockwise rotation/zoom transform. Position values are normalized overflow
 fractions (0...1), matching CSS object-position. Renderers must clip to the local
 content bounds **before** rotating/zooming, then clip to the destination slot.
-Rotation does not enlarge the crop to fill exposed corners. Photo swapping changes
-only assignments; transforms remain attached to their slots, as in the web editor.
+Rotation does not enlarge the crop to fill exposed corners. Photo swapping moves
+each photo's transform with it to the new slot, as in the web editor.
 
 ## Generated layout catalog
 

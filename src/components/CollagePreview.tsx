@@ -46,15 +46,14 @@ export function CollagePreview({
   const swapPositions = useCallback((fromArea: string, toArea: string) => {
     if (fromArea === toArea) return
 
+    const source = photoPositions.find(p => p.gridArea === fromArea)
+    const target = photoPositions.find(p => p.gridArea === toArea)
+    if (!source || !target) return
+
+    // Crop, rotation and zoom belong to the photo, so they move with it.
     const newPositions = photoPositions.map(p => {
-      if (p.gridArea === fromArea) {
-        const targetPosition = photoPositions.find(pp => pp.gridArea === toArea)
-        return { ...p, photoId: targetPosition?.photoId ?? p.photoId }
-      }
-      if (p.gridArea === toArea) {
-        const sourcePosition = photoPositions.find(pp => pp.gridArea === fromArea)
-        return { ...p, photoId: sourcePosition?.photoId ?? p.photoId }
-      }
+      if (p.gridArea === fromArea) return { ...target, gridArea: fromArea }
+      if (p.gridArea === toArea) return { ...source, gridArea: toArea }
       return { ...p }
     })
 

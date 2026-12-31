@@ -134,16 +134,18 @@ struct CollageProject: Codable, Equatable, Identifiable, Sendable {
         positions = zip(photos, layout.areaNames).map { PhotoPosition(photoID: $0.id, area: $1) }
     }
 
-    /// Match the web editor: swap photo assignments, keeping transforms with their slots.
+    /// Match the web editor: swap photos between slots, moving each photo's transform with it.
     mutating func swapPhotos(fromArea: String, toArea: String) throws {
         guard fromArea != toArea else { return }
         guard let from = positions.firstIndex(where: { $0.area == fromArea }),
               let to = positions.firstIndex(where: { $0.area == toArea }) else {
             throw CollageValidationError.invalid("Cannot swap missing photo slots.")
         }
-        let photoID = positions[from].photoID
+        let source = positions[from]
         positions[from].photoID = positions[to].photoID
-        positions[to].photoID = photoID
+        positions[from].transform = positions[to].transform
+        positions[to].photoID = source.photoID
+        positions[to].transform = source.transform
     }
 }
 
