@@ -204,9 +204,8 @@ blocks other edits while it runs.
   `testScreenshotHintRemovesAPhotoOnlyAfterConfirmation` can cover cancel, the unsaved-
   edits block, removal, renumbering and relaunch. Grouping and wording have unit tests,
   and real distances are measured by a device test.
-- On iOS 26.3 the accessibility audit flags SwiftUI text set in `.subheadline` as
-  Dynamic Type "partially unsupported" even though it scales; `.body` and `.footnote`
-  text beside it passes. Hint text and buttons therefore use the default `.body`.
+- Hint text and buttons use the default `.body` font. The iOS 26.3 Dynamic Type audit
+  warnings are not caused by `.subheadline`; see the measured-scaling exception below.
 
 ## Models and geometry contracts
 
@@ -510,6 +509,22 @@ is logged and attached. Other labels, categories, OS versions, element-less repo
 duplicates, clipping/contrast issues and audit timeouts remain failures. The preexisting
 system-alert exception is unchanged. The final full run verifies this policy and
 still fails one unrelated, unfiltered contrast report described below.
+
+**Measured-scaling exception (current policy).** A controlled probe showed the iOS 26.3
+warning is intermittent and font-independent: six back-to-back audits of the unchanged
+empty workspace flagged all 14 visible texts (headline, subheadline, body, button and
+slider labels) on two audits and none on the other four. The owner approved broadening the
+exception from the nine two-photo labels to any text measured scaling in the same screen
+state. Debug builds launched with `-uiTestDynamicTypeHook YES` override the SwiftUI
+Dynamic Type size when the UI test posts a Darwin notification; release builds contain no
+hook. Before each workspace Dynamic Type audit, `auditWorkspace` switches to the other size
+and back and records the height of every visible static text, and of each button whose
+text SwiftUI folds into the button element. During the audit it accepts the
+exact SwiftUI font warning on iOS 26.3 only for a static text whose label and current frame
+match a text that grew at least 1.5×. Tiles the lazy layout grid unloads at the other size
+are accepted provisionally, then revealed and measured after the audit, and a label that did
+not grow fails the test. Fixed-size text, element-less reports, other warnings, categories
+and OS versions still fail. Each acceptance is attached to the test result.
 Comparison evidence: `.amp/in/artifacts/audit-size.xcresult` and `.amp/in/audit-size.log`.
 The temporary diagnostic tests were removed.
 The final-source retained pinning test passes on a fresh simulator, including actual

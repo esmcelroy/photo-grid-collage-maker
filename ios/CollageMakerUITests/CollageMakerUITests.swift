@@ -12,8 +12,7 @@ import XCTest
 final class CollageMakerUITests: XCTestCase {
     private let normalContentSizeCategory = "UICTContentSizeCategoryL"
     private let largeContentSizeCategory = "UICTContentSizeCategoryAccessibilityXXXL"
-    /// Every two-photo layout tile. Each label must be measured scaling before its known
-    /// iOS 26.3 audit warning is accepted.
+    /// Every two-photo layout tile, measured scaling in a saved collage at both text sizes.
     private let twoPhotoLayouts = [
         (id: "layout.2-horizontal", label: "Side by Side"),
         (id: "layout.2-vertical", label: "Stacked"),
@@ -26,7 +25,6 @@ final class CollageMakerUITests: XCTestCase {
         (id: "layout.2-top-large", label: "Top Focus"),
         (id: "layout.2-bottom-large", label: "Bottom Focus"),
     ]
-    private var verifiedLayoutScaling: Set<String> = []
     /// Visual choice whose composition ratio differs from the default two-photo layout.
     /// Side by Side and Left Focus are both 16:9, so a ratio check cannot tell them apart.
     private let alternateTwoPhotoLayoutID = "layout.2-vertical"
@@ -34,7 +32,6 @@ final class CollageMakerUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        verifiedLayoutScaling.removeAll()
         XCUIDevice.shared.appearance = .light
     }
 
@@ -63,7 +60,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Edit collage"].exists)
         XCTAssertFalse(app.navigationBars["Style"].exists)
         attachScreenshot(of: app, named: "project-empty")
-        try app.performAccessibilityAudit()
+        try auditWorkspace(in: app)
         app.buttons["addPhotos"].tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Cancel"].tap()
@@ -955,7 +952,7 @@ final class CollageMakerUITests: XCTestCase {
         XCTAssertTrue(addPhotos.waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["projectPhotoCount"].label, "0 of 16 photos")
         attachScreenshot(of: app, named: "project-accessibility-dynamic-type")
-        try app.performAccessibilityAudit()
+        try auditWorkspace(in: app)
         app.buttons["closeProject"].tap()
     }
 
@@ -1379,7 +1376,7 @@ final class CollageMakerUITests: XCTestCase {
     /// Smart Position is forced off unless a test owns it, so a preference left on by an
     /// earlier run cannot move photos in journeys that assert exact positions.
     private func arguments(_ category: String, smartPositionOwned: Bool = false) -> [String] {
-        let base = ["-UIPreferredContentSizeCategoryName", category]
+        let base = ["-UIPreferredContentSizeCategoryName", category, "-uiTestDynamicTypeHook", "YES"]
         return smartPositionOwned ? base : base + ["-smartPositionEnabled", "NO"]
     }
 
@@ -1624,7 +1621,7 @@ final class CollageMakerUITests: XCTestCase {
     }
 
     /// Measure every two-photo layout label in the same saved collage at explicit normal and
-    /// largest sizes before permitting their known iOS 26.3 SwiftUI audit warning.
+    /// largest sizes, and check each label stays inside its tile.
     /// A fixed font fails growth even though the larger grid columns offer more width.
     private func verifyLayoutLabelScaling(in app: XCUIApplication) throws {
         saveWorkspace(in: app)
@@ -1660,10 +1657,8 @@ final class CollageMakerUITests: XCTestCase {
                     let enlarged = visibleLayoutLabelFrame(layout, in: app)
                     let grows = enlarged.height > normal.height * 1.5
                     XCTAssertTrue(grows, "\(layout.label) must scale: normal=\(normal), largest=\(enlarged)")
-                    if grows { verifiedLayoutScaling.insert(layout.id) }
                     evidence.append("\(layout.id): normal=\(normal), largest=\(enlarged)")
                 }
-                XCTAssertEqual(verifiedLayoutScaling.count, twoPhotoLayouts.count)
                 let attachment = XCTAttachment(string: evidence.joined(separator: "\n"))
                 attachment.name = "Verified layout label scaling"
                 attachment.lifetime = .keepAlways
@@ -1695,24 +1690,36 @@ final class CollageMakerUITests: XCTestCase {
         return frame
     }
 
-    /// The owner-approved exception is only for the measured two-photo layout labels, on
-    /// iOS 26.3, with the exact SwiftUI font warning and a fully visible matching label.
+    /// The owner-approved exception covers only text measured scaling in this same screen state:
+    /// just before the audit, every visible static text (and button whose text SwiftUI folds into
+    /// it) is measured at normal and largest sizes through the app's DEBUG Dynamic Type hook,
+    /// and a label counts only if its height grows at least 1.5×. Text the other size unloads from the lazy layout grid is accepted only
+    /// provisionally, then revealed and measured after the audit; failing to grow fails the test.
+    /// A warning is accepted only on iOS 26.3, with the exact SwiftUI font message,
+    /// on a static text or folded button whose label and current on-screen frame match a measured
+    /// one, once each.
     /// Apple DTS: https://developer.apple.com/forums/thread/828525
-    /// Other categories, elements, OS versions, duplicates and timeouts still fail.
+    /// Other categories, elements, OS versions, unmeasured text and timeouts still fail.
     private func auditWorkspace(
         in app: XCUIApplication, for types: XCUIAccessibilityAuditType = .all
     ) throws {
         XCTAssertFalse(app.navigationBars["Edit collage"].exists)
         XCTAssertTrue(projectPreview(in: app).exists)
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        var acceptedLayouts: Set<String> = []
+        let measured = types.contains(.dynamicType) ? try measureVisibleTextScaling(in: app) : nil
+        // Resolve these before the audit: live queries inside its handler can raise an
+        // Objective-C exception (for example a label with several matches) and crash XCTest.
+        let window = app.frame
+        let viewport = workspaceControls(in: app).frame
+        var accepted: Set<String> = []
+        var pending: [(label: String, height: CGFloat)] = []
         do {
             try app.performAccessibilityAudit(for: types) { issue in
-                var accepted = false
+                var allowed = false
                 defer {
-                    if !accepted {
+                    if !allowed {
                         let element = issue.element
-                        let detail = "Unfiltered workspace audit issue: \(issue.detailedDescription); label=\(element?.label ?? "missing"), frame=\(element.map { String(describing: $0.frame) } ?? "missing"), viewport=\(self.workspaceControls(in: app).frame)"
+                        let detail = "Unfiltered workspace audit issue: \(issue.detailedDescription); label=\(element?.label ?? "missing"), type=\(element.map { "\($0.elementType.rawValue)" } ?? "missing"), frame=\(element.map { String(describing: $0.frame) } ?? "missing"), viewport=\(viewport)"
                         let attachment = XCTAttachment(string: detail)
                         attachment.name = "Unfiltered workspace audit issue"
                         attachment.lifetime = .keepAlways
@@ -1723,27 +1730,29 @@ final class CollageMakerUITests: XCTestCase {
                 guard os.majorVersion == 26, os.minorVersion == 3,
                       issue.auditType == .dynamicType,
                       issue.detailedDescription == "User will not be able to change the font size of this SwiftUI.AccessibilityNode",
-                      let element = issue.element, element.elementType == .staticText,
-                      let layout = self.twoPhotoLayouts.first(where: { $0.label == element.label }),
-                      self.verifiedLayoutScaling.contains(layout.id),
-                      !acceptedLayouts.contains(layout.id)
+                      let element = issue.element, [.staticText, .button].contains(element.elementType)
                 else { return false }
-                let button = app.buttons[layout.id]
-                let label = button.staticTexts[layout.label]
                 let frame = element.frame
-                let controls = self.workspaceControls(in: app)
-                guard button.exists, label.exists, frame.width > 0, frame.height > 0,
-                      frame == label.frame, button.frame.contains(frame),
-                      self.isInsideWorkspace(label, controls), label.isHittable
+                let key = "\(element.label)@\(frame)"
+                guard frame.width > 0, frame.height > 0, window.intersects(frame), !accepted.contains(key)
                 else { return false }
-                acceptedLayouts.insert(layout.id)
-                let detail = "iOS 26.3 layout-label Dynamic Type exception: \(layout.id) (\(layout.label)), label=\(frame), viewport=\(controls.frame); normal-to-largest scaling verified in this journey"
+                let evidence: String
+                if let match = measured?.scaled[element.label]?.first(where: { Self.sameFrame($0.current, frame) }) {
+                    evidence = "normal height=\(match.normal), largest height=\(match.largest)"
+                } else if let unloaded = measured?.unloaded[element.label], Self.sameFrame(unloaded, frame) {
+                    pending.append((element.label, frame.height))
+                    evidence = "unloaded at the other size; measured after this audit"
+                } else {
+                    return false
+                }
+                accepted.insert(key)
+                let detail = "iOS 26.3 measured-scaling Dynamic Type exception: \(element.label), label=\(frame), \(evidence)"
                 let attachment = XCTAttachment(string: detail)
-                attachment.name = "Verified layout-label Dynamic Type exception"
+                attachment.name = "Verified measured-scaling Dynamic Type exception"
                 attachment.lifetime = .keepAlways
                 self.add(attachment)
                 print(detail)
-                accepted = true
+                allowed = true
                 return true
             }
         } catch let error as NSError where error.domain == "XCTAutomationSupportErrorDomain" && error.code == -56 {
@@ -1754,6 +1763,142 @@ final class CollageMakerUITests: XCTestCase {
             add(attachment)
             XCTFail(detail)
         }
+        if let measured, !pending.isEmpty {
+            try measureUnloadedText(pending, launchedLargest: measured.launchedLargest, in: app)
+        }
+    }
+
+    /// Reveals each provisionally accepted label at the other text size and fails unless it
+    /// grows at least 1.5×, then returns the app to its launch size with the controls at the top.
+    private func measureUnloadedText(
+        _ texts: [(label: String, height: CGFloat)], launchedLargest: Bool, in app: XCUIApplication
+    ) throws {
+        postDynamicTypeHook(launchedLargest ? "normal" : "largest")
+        Thread.sleep(forTimeInterval: 1.5)
+        scrollWorkspace(toTopIn: app)
+        var evidence: [String] = []
+        for text in texts {
+            let element = workspaceControls(in: app).staticTexts[text.label].firstMatch
+            XCTAssertTrue(revealInWorkspace(element, in: app, maxSwipes: 20), text.label)
+            let resized = element.frame.height
+            let normal = launchedLargest ? resized : text.height
+            let largest = launchedLargest ? text.height : resized
+            XCTAssertGreaterThanOrEqual(largest, normal * 1.5, "\(text.label) must scale: normal=\(normal), largest=\(largest)")
+            evidence.append("\(text.label): normal=\(normal), largest=\(largest)")
+        }
+        let attachment = XCTAttachment(string: evidence.joined(separator: "\n"))
+        attachment.name = "Measured unloaded text scaling after audit"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print(evidence.joined(separator: "\n"))
+        postDynamicTypeHook("reset")
+        Thread.sleep(forTimeInterval: 1.5)
+        scrollWorkspace(toTopIn: app)
+    }
+
+    private struct TextMeasurement {
+        let launchedLargest: Bool
+        /// Visible texts that grew at least 1.5×, with their frames at the launch size.
+        let scaled: [String: [TextScaling]]
+        /// Visible texts with a unique label that the other size unloaded, by launch-size frame.
+        let unloaded: [String: CGRect]
+    }
+
+    private struct TextScaling {
+        let current: CGRect
+        let normal: CGFloat
+        let largest: CGFloat
+    }
+
+    /// Switches the running app to the other text size and back, and measures the visible static
+    /// texts, keyed by label, with their frames after the app returns to its launch size.
+    private func measureVisibleTextScaling(in app: XCUIApplication) throws -> TextMeasurement {
+        let args = app.launchArguments
+        let index = try XCTUnwrap(args.firstIndex(of: "-UIPreferredContentSizeCategoryName"))
+        XCTAssertTrue(args.contains("-uiTestDynamicTypeHook"))
+        let launchedLargest = args[index + 1] == largeContentSizeCategory
+        let before = try settledTextFrames(in: app, onscreenOnly: true, changedFrom: nil)
+        postDynamicTypeHook(launchedLargest ? "normal" : "largest")
+        let other = try settledTextFrames(in: app, onscreenOnly: false, changedFrom: before)
+        postDynamicTypeHook("reset")
+        let after = try settledTextFrames(in: app, onscreenOnly: true, changedFrom: other)
+
+        var result: [String: [TextScaling]] = [:]
+        var unloaded: [String: CGRect] = [:]
+        var evidence: [String] = []
+        for (label, currentFrames) in after {
+            // Pair same-label texts by position; an ambiguous count is left unmeasured.
+            guard let otherFrames = other[label], otherFrames.count == currentFrames.count else {
+                if other[label] == nil, currentFrames.count == 1 { unloaded[label] = currentFrames[0] }
+                evidence.append("UNPAIRED \(label): launch=\(currentFrames.count), other=\(other[label]?.count ?? 0)")
+                continue
+            }
+            for (current, resized) in zip(currentFrames, otherFrames) {
+                let normal = launchedLargest ? resized.height : current.height
+                let largest = launchedLargest ? current.height : resized.height
+                let grows = normal > 0 && largest >= normal * 1.5
+                evidence.append("\(grows ? "scales" : "FIXED ") \(label): normal=\(normal), largest=\(largest), frame=\(current)")
+                if grows { result[label, default: []].append(TextScaling(current: current, normal: normal, largest: largest)) }
+            }
+        }
+        let attachment = XCTAttachment(string: evidence.sorted().joined(separator: "\n"))
+        attachment.name = "Measured visible text scaling"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return TextMeasurement(launchedLargest: launchedLargest, scaled: result, unloaded: unloaded)
+    }
+
+    private func postDynamicTypeHook(_ size: String) {
+        let name = "ca.esmcelroy.CollageMaker.uiTest.dynamicType.\(size)" as CFString
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name), nil, nil, true
+        )
+    }
+
+    /// Static text and button frames by label, top to bottom, once two consecutive snapshots agree and
+    /// (when given) differ from `changedFrom`, so a missed size change fails instead of passing.
+    private func settledTextFrames(
+        in app: XCUIApplication, onscreenOnly: Bool, changedFrom previous: [String: [CGRect]]?
+    ) throws -> [String: [CGRect]] {
+        let window = app.frame
+        var last: [String: [CGRect]]?
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.4)
+            var frames: [String: [CGRect]] = [:]
+            var pending = [try app.snapshot()]
+            while let node = pending.popLast() {
+                pending.append(contentsOf: node.children)
+                // SwiftUI can fold a button's text into the button while the audit reports it
+                // as static text, so such buttons count; buttons that expose their text don't.
+                let measurable = node.elementType == .staticText
+                    || (node.elementType == .button && !Self.containsStaticText(node))
+                guard measurable, !node.label.isEmpty,
+                      node.frame.width > 0, node.frame.height > 0,
+                      !onscreenOnly || window.intersects(node.frame)
+                else { continue }
+                frames[node.label, default: []].append(node.frame)
+            }
+            for label in frames.keys { frames[label]?.sort { $0.minY < $1.minY } }
+            let changed = previous.map { prior in
+                frames.contains { label, rects in
+                    guard let old = prior[label], old.count == rects.count else { return false }
+                    return zip(old, rects).contains { abs($0.height - $1.height) > 1 }
+                }
+            } ?? true
+            if changed, let last, last == frames { return frames }
+            last = changed ? frames : nil
+        }
+        XCTFail("Text frames did not settle after the Dynamic Type hook changed size")
+        return last ?? [:]
+    }
+
+    private static func containsStaticText(_ node: XCUIElementSnapshot) -> Bool {
+        node.children.contains { $0.elementType == .staticText || containsStaticText($0) }
+    }
+
+    private static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5
+            && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
     }
 
     /// Audits the editor's discard confirmation. UIAlertController owns the alert's title and
