@@ -143,8 +143,13 @@ describe('CollagePreview', () => {
   // ─── HTML5 Drag and Drop ────────────────────────────────────────────────
 
   describe('drag-and-drop', () => {
-    it('calls onPositionsChange with swapped photoIds after drag-and-drop', () => {
-      const { container, onPositionsChange } = renderPreview()
+    it('moves each photo with its crop, rotation and zoom after drag-and-drop', () => {
+      const { container, onPositionsChange } = renderPreview({
+        positions: [
+          { photoId: 'p1', gridArea: 'a', objectPosition: '20% 80%', rotation: 90, scale: 1.5 },
+          { photoId: 'p2', gridArea: 'b' },
+        ],
+      })
 
       const draggable = container.querySelectorAll('[draggable="true"]')
       expect(draggable).toHaveLength(2)
@@ -157,7 +162,7 @@ describe('CollagePreview', () => {
 
       expect(onPositionsChange).toHaveBeenCalledWith([
         { photoId: 'p2', gridArea: 'a' },
-        { photoId: 'p1', gridArea: 'b' },
+        { photoId: 'p1', gridArea: 'b', objectPosition: '20% 80%', rotation: 90, scale: 1.5 },
       ])
     })
 
